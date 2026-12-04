@@ -30,35 +30,66 @@ An evidence-backed, resumable Codex skill for reports, image-first slide decks, 
 
 ## 安装
 
-需要可加载本地 Skills 的 Codex 环境，以及 **Python 3.10+**。完整的 Apple Vision OCR 路线目前面向 **macOS + Xcode Command Line Tools**。
+### 方法一 · 把这段话发给 Codex
 
-首次安装到用户 Skills 目录：
+在准备使用 Ppt Gen 的电脑上打开 Codex，复制下面这段话。最后一句可改成你最先想做的事。
+
+```text
+请使用 $skill-installer 从 GitHub 仓库 wlbwmykgua/ppt-gen 安装 Ppt Gen。
+SKILL.md 在仓库根目录，请用路径 .，安装名 ppt-gen。
+检查 Python 3.10 或更高版本，在独立虚拟环境里安装仓库 requirements.txt 的依赖。
+我先想把现有报告做成 PPT 大纲。请告诉我怎样调用，以及这一步还缺什么。
+```
+
+### 方法二 · 自己在终端安装
+
+以下命令适用于装有 Git 和 Python 3.10+ 的 macOS 或 Linux。首次安装时，依次执行：
 
 ```bash
 PPT_GEN_SKILL_DIR="${CODEX_HOME:-$HOME/.codex}/skills/ppt-gen"
-git clone https://github.com/wlbwmykgua/ppt-gen.git "$PPT_GEN_SKILL_DIR"
-python3 -m venv "$PPT_GEN_SKILL_DIR/.venv"
+git clone https://github.com/wlbwmykgua/ppt-gen.git "$PPT_GEN_SKILL_DIR" &&
+python3 -m venv "$PPT_GEN_SKILL_DIR/.venv" &&
 "$PPT_GEN_SKILL_DIR/.venv/bin/python" -m pip install -r "$PPT_GEN_SKILL_DIR/requirements.txt"
 ```
 
-如果该目录已经存在，先检查本地改动，不要覆盖原安装。安装后在新对话中使用 `$ppt-gen`；执行辅助脚本时使用上面的虚拟环境 Python，或当前环境提供的兼容 Python。
+如果该目录已经存在，先检查本地改动。通过 Git 安装的副本可按[更新步骤](docs/installation.md#选择安装方式)升级。执行辅助脚本时使用上面的虚拟环境 Python，或 Codex 提供的兼容 Python。
 
-**这个仓库是工作流和校验工具，不是独立的一键生成程序。** 文档制作、图像生成和可编辑重建由所在 Codex 环境的工具与配套 Skills 提供；安装 Python 依赖不会自动安装它们。
+### 试一下是否安装成功
 
-| 需要的阶段 | 配套能力 |
-| --- | --- |
-| 想法访谈 | `grill-me` 或 `grilling`；没有时使用仓库中的限定访谈流程 |
-| Word / PDF | `documents:documents` / `pdf:pdf` |
-| PPTX 检查、打包与修改 | `pptx`；按其路由使用 `presentations:Presentations` |
-| 风格预览、逐页图片 | Codex 原生 `imagegen` |
-| 对象级可编辑重建 | `image-to-editable-ppt`、支持 `prepare --no-text-hints` 的 `editppt` |
-| 本地渲染与离线识别 | LibreOffice、Poppler、Swift / Apple Vision，以及所需中文字体 |
+打开一个新的 Codex 对话，输入 `$ppt-gen`，选中 **Ppt Gen**，再发出一个小任务：
 
-配套能力按所选阶段配置，不需要为“只写大纲”准备完整重建环境。详见 [环境与平台边界](docs/installation.md)。
+> 使用 $ppt-gen。给我一份面向大学新生的 3 页 PPT 大纲，主题是“怎样开始听说唱”。每页给一个标题和两个要点。直接做到大纲就停。
+
+成功时，你会得到三页大纲。如果技能列表里找不到 Ppt Gen，重启 Codex，再检查安装目录第一层是否有 `SKILL.md`。这次试用只验证技能发现和大纲流程。
+
+## 按任务配置配套 Skill
+
+Ppt Gen 安排工作流程，具体的文档读写、绘图和 PPTX 重建由下表中的能力完成。已有的能力可以直接使用。附件格式和想拿到的成品共同决定要配哪些技能。
+
+| 想做什么 | 需要什么 | 去哪里找 |
+| --- | --- | --- |
+| 先讨论想法 | 内置访谈即可开始。可选 `grilling` 做分轮追问，`grill-me` 是调用它的快捷入口 | [grilling](https://github.com/mattpocock/skills/tree/main/skills/productivity/grilling) · [grill-me](https://github.com/mattpocock/skills/tree/main/skills/productivity/grill-me) |
+| 读写 Word 报告或 Word 讲稿，读取 PDF 材料 | DOCX 用 `documents:documents`，PDF 用 `pdf:pdf` | 在 Codex 的插件或技能列表中查看 Documents、PDF |
+| 生成风格预览和逐页图片 | Codex 原生 `imagegen` 及可调用的图像生成工具 | 在 Codex 中检查图像生成能力 |
+| 打包图片版 PPTX、读取已有 PPTX、修改页面或写入备注 | `pptx`，按制作方式调用 `presentations:Presentations` | [pptx 源目录](https://github.com/anthropics/skills/tree/main/skills/pptx)；Presentations 在 Codex 插件中查看 |
+| 把整页图片拆成可编辑 PPTX | 在 PPTX 能力上增加 `image-to-editable-ppt` 和 `editppt` 命令行工具 | [重建技能源目录](https://github.com/ningzimu/image-to-editable-ppt-skill/tree/main/skills/image-to-editable-ppt) · [CLI 安装步骤](https://github.com/ningzimu/image-to-editable-ppt-skill/blob/main/skills/image-to-editable-ppt/references/cli-helper.md#pre-run-check) |
+
+例如，手头有 Word 报告，只想要逐页图片，就用 Documents 读材料，用 imagegen 出图。还想拿到能在 PowerPoint 里逐项修改文字和表格的文件，再配置最后两行。安装第三方技能时，可以把表中的 GitHub 源目录链接发给 Codex，说“用 $skill-installer 安装这个目录里的技能”。
+
+**本机工具。** 正式检查 Word 和 PPTX 排版需要 LibreOffice、Poppler 的 `pdftoppm` 及文档使用的字体。逐页图片验收和可编辑重建使用 macOS 的 Apple Vision 与 Xcode Command Line Tools。安装重建技能后，运行 `editppt prepare --help`，确认输出含 `--no-text-hints`。Ppt Gen 使用本机 OCR，无需填写 OCR token。完整配置和分阶段预检命令见[环境与平台说明](docs/installation.md#先做预检)。
 
 ## 开始使用
 
-在 Codex 对话中提供材料和要求，例如：
+有现成材料时，先把文件附到 Codex 对话里。做图片重建时，建议用 `01.png`、`02.png` 这样的文件名标明页序。
+
+**从一个主题开始，只做 Word 报告**
+
+```text
+使用 $ppt-gen。我想给第一次听中文说唱的同学介绍李佳隆，只交付一份 Word 报告。
+先问我想重点讲音乐风格、代表作品还是生涯经历。我确认后再写，关键事实附来源。
+```
+
+**从现有报告开始，先看大纲和风格再选**
 
 ```text
 使用 $ppt-gen。根据这份报告做 8 页中文汇报，面向没有技术背景的老师，
@@ -66,14 +97,25 @@ python3 -m venv "$PPT_GEN_SKILL_DIR/.venv"
 保留报告原件，不补造数据。
 ```
 
+**把逐页图片转成可编辑 PPT**
+
 ```text
 使用 $ppt-gen。把这些逐页图片转成可编辑 PPT，忠实保留版式与文字，
 OCR 全部离线，不要问我要 OCR token。只交付可编辑 PPT 和验收报告。
 ```
 
+**修改现有 PPT 的指定页面**
+
 ```text
 使用 $ppt-gen。修改这份现有 PPT：第 3 页缩短标题，第 5 页调整图表配色。
 保留原稿，只交付修订版，其他内容保持不变。
+```
+
+**从主题开始，全套自动完成**
+
+```text
+使用 $ppt-gen。为大学新生做一场 6 分钟的“校园旧书交换”介绍，重点讲如何参与。
+直接做完，风格和页数你定。请交付 Word 报告、图片版 PPTX、可编辑版 PPTX 和逐页讲稿。
 ```
 
 默认先澄清关键要求。说“直接做，其他你定”可以委托常规选择；说“继续”则从项目状态检查后恢复。更多可复制提示词和无需模型调用的脚本示例见 [examples/README.md](examples/README.md)。
