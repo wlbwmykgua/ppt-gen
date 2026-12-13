@@ -67,7 +67,8 @@ def estimate_page(entry: dict, settings: dict) -> dict:
             "estimated_seconds": round(seconds, 1), "target_seconds": expected_entry_duration(entry)}
 
 
-def validate_timing(data, entries, result: dict, requested_seconds=None, tolerance_percent: float = 10) -> None:
+def validate_timing(data, entries, result: dict, requested_seconds=None, tolerance_percent: float = 10,
+                    preferences=None) -> None:
     if not isinstance(data, dict) or not isinstance(entries, list):
         return
     settings = data.get("timing", {})
@@ -85,8 +86,36 @@ def validate_timing(data, entries, result: dict, requested_seconds=None, toleran
             if declared_request is not None and declared_request != requested_seconds:
                 raise ValueError("notes timing.requested_seconds conflicts with the user duration recorded in state")
         requested = requested_seconds if requested_seconds is not None else declared_request
+        preferences = preferences or {}
+        def setting(k, default):
+            value = settings.get(k, default)
+            if k in preferences and preferences[k] != value:
+                raise ValueError(f"timing.{k} conflicts with project state")
+            return value
+        mode = setting("duration_mode", "approximate")
+        if mode not in ("strict","approximate") or (mode == "strict" and requested is None):
+            raise ValueError("duration_mode must be approximate or strict with a time limit")
+        reserve = number(setting("reserve_seconds",0),"reserve_seconds",0,86400)
+        demo = number(setting("demo_seconds",0),"demo_seconds",0,86400)
+        if requested is not None and reserve + demo >= requested:
+            raise ValueError("demo and reserve leave no speaking time")
+        if demo != sum(number(e.get("demo_seconds",0),"page demo_seconds",0,86400) for e in entries):
+            raise ValueError("map each demonstration to a page exactly once")
+        speakers = setting("speakers", [])
+        if not isinstance(speakers, list) or any(not isinstance(s,str) or not s.strip() for s in speakers) or len(set(speakers)) != len(speakers):
+            raise ValueError("speakers must contain distinct names")
+        by_speaker = {}
         pages = [estimate_page(entry, settings) for entry in entries]
         for index, page in enumerate(pages, 1):
+            entry = entries[index-1]
+            speaker = entry.get("speaker","主讲")
+            if speakers and entry.get("speaker") not in speakers:
+                raise ValueError(f"page {index}: assign a listed speaker")
+            if index > 1 and speakers and entries[index-2].get("speaker") != speaker and not str(entries[index-2].get("transition") or "").strip():
+                raise ValueError(f"page {index-1}: speaker handover needs a transition")
+            page.update(speaker=speaker, demo_seconds=entry.get("demo_seconds",0))
+            page["estimated_seconds"] += page["demo_seconds"]
+            by_speaker[speaker] = round(by_speaker.get(speaker,0) + page["estimated_seconds"],1)
             target = number(page["target_seconds"], f"page {index} target_seconds", 1, 86400)
             estimate = page["estimated_seconds"]
             drift = abs(estimate - target) / target
@@ -96,11 +125,19 @@ def validate_timing(data, entries, result: dict, requested_seconds=None, toleran
                 result["warnings"].append(f"speaker_notes page {index}: script estimate {estimate}s differs from {target:g}s target; rehearse or adjust pacing")
         total = sum(page["target_seconds"] for page in pages)
         estimate_total = round(sum(page["estimated_seconds"] for page in pages), 1)
-        if requested is not None and abs(total - requested) / requested * 100 > tolerance_percent:
-            result["errors"].append(f"speaker_notes target total {total}s differs from user-requested {requested}s by more than {tolerance_percent:g}%")
-        if requested is not None and abs(estimate_total - requested) / requested > 0.35:
-            result["warnings"].append(f"speaker_notes estimated spoken total {estimate_total}s is outside the requested {requested}s pacing range")
+        if speakers and set(speakers) != set(by_speaker):
+            result["errors"].append("not all speakers have a part")
+        if requested is not None:
+            for label, seconds in (("planned", total), ("estimated", estimate_total)):
+                actual = seconds + reserve
+                if mode == "strict" and actual > requested:
+                    result["errors"].append(f"{label} with reserve {actual:g}s exceeds hard cap {requested:g}s")
+                elif mode != "strict" and abs(actual-requested)*100 > tolerance_percent*requested:
+                    result["errors"].append(f"{label} with reserve {actual:g}s outside requested {requested:g}s ±{tolerance_percent:g}%")
         result["metrics"]["speaker_timing"] = {"method": "text-rate-estimate-not-a-rehearsal",
+            "duration_mode":mode,"speakers":by_speaker,"demo_seconds":demo,"reserve_seconds":reserve,
+            "estimated_with_reserve":round(estimate_total+reserve,1),
+            "spoken_budget_seconds":requested-demo-reserve if requested else None,
             "requested_seconds": requested, "estimated_total_seconds": estimate_total,
             "target_total_seconds": total, "pages": pages}
     except (ValueError, TypeError) as exc:

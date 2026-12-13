@@ -30,13 +30,15 @@ Create a polished Word report whose structure fits the topic. Usually include an
 
 Give every page one central judgment. Record page number, exact title/body copy, story purpose, supporting facts/data, proposed visual, source IDs/footer, and speaker takeaway in `slide-copy-ledger.json`. Create a narrative arc rather than copying report headings.
 
+For a prompts-only request, use the [prompt handout variant](visual-system.md) of the `outline` deliverable and its explicit validator flag. Keep purpose and takeaway in the internal ledger. Never add a production target for unrequested slide images.
+
 ## Style options
 
 Create 2–3 separate exact-16:9 preview images from identical representative content so style—not content—drives comparison. Vary the whole visual system. Save every prompt, file hash, geometry, parameters, hard-gate result, score, selection, and reason in `style-options.json`.
 
 ## Template overview
 
-Lock `visual-system.json` first. Build six real exact-16:9 layout pages—cover, section, narrative, comparison, data/chart, conclusion—and then compose them deterministically into one exact-16:9 3-column × 2-row overview with `scripts/compose_template_overview.py`. Show palette, type, grid, spacing, imagery, icon, chart, and footer rules. Do not trust a generated overview image to preserve six internal 16:9 rectangles.
+Lock `visual-system.json` with the verified outline plan. Build one exact-16:9 specimen per actually used role. Compose the requested overview with `scripts/compose_template_overview.py`; its grid adapts to the plan. Include palette, type, spacing and imagery rules. Only use fixed roles for legacy packages or an explicit classic board. Do not ask an image model to draw the contact sheet.
 
 ## Slide images
 

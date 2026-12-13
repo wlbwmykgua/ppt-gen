@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compose six exact-16:9 slide previews into a deterministic 1920x1080 overview.
+"""Compose exact-16:9 layout specimens into a deterministic 1920x1080 overview.
 
-The 3x2 geometry is created locally with Pillow. The script never asks an image
+The adaptive geometry is created locally with Pillow. The script never asks an image
 generation model to draw or preserve thumbnail geometry.
 """
 
@@ -16,12 +16,10 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
+from layout_plan import layout_ids, grid
 
 
 CANVAS_SIZE = (1920, 1080)
-THUMB_SIZE = (560, 315)
-GRID_COLUMNS = 3
-GRID_ROWS = 2
 GRID_GAP_X = 28
 GRID_GAP_Y = 18
 GRID_TOP = 108
@@ -219,10 +217,10 @@ def draw_swatch(draw: Any, x: int, y: int, label: str, color: tuple[int, int, in
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Validate six exact-16:9 slides and compose a deterministic 1920x1080 3x2 overview.",
-        epilog="Use --slide label=/absolute/path.png exactly six times.",
+        description="Compose the planned exact-16:9 layouts in first-use order.",
+        epilog="Use --slide layout-id:label=/absolute/path.png once for each role.",
     )
-    parser.add_argument("--slide", action="append", required=True, metavar="label=path", help="Slide preview; repeat exactly six times.")
+    parser.add_argument("--slide", action="append", required=True, metavar="label=path", help="One specimen per layout; legacy: label=path.")
     parser.add_argument("--visual-system", type=Path, required=True, help="JSON containing colors, typography, grid, chart, imagery, and spacing tokens.")
     parser.add_argument("--output", type=Path, required=True, help="Output PNG path.")
     parser.add_argument("--title", help="Optional overview title override.")
@@ -238,8 +236,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     except ImportError as exc:
         raise RuntimeError("Pillow is required: install the workspace-provided Pillow runtime before composing the overview.") from exc
 
-    if len(args.slide) != 6:
-        raise ValueError(f"Exactly six --slide inputs are required; received {len(args.slide)}")
     visual_path = args.visual_system.expanduser().resolve()
     if not visual_path.is_file():
         raise ValueError(f"Visual-system JSON is missing: {visual_path}")
@@ -251,7 +247,20 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("Visual-system JSON must contain an object at the top level")
     tokens = visual_tokens(visual_payload)
 
-    parsed = [parse_slide(value, index) for index, value in enumerate(args.slide)]
+    roles = layout_ids(visual_payload)
+    if len(args.slide) != len(roles):
+        raise ValueError(f"Expected {len(roles)} specimens, got {len(args.slide)}")
+    cols, rows, thumb = grid(len(roles))
+    parsed = []
+    for index, (role, spec) in enumerate(zip(roles, args.slide)):
+        if "layout_plan" in visual_payload:
+            key, sep, raw = spec.partition("=")
+            supplied, _, label = key.partition(":")
+            if not sep or supplied != role:
+                raise ValueError(f"Expected --slide {role}:label=path at position {index+1}")
+            parsed.append((label.strip() or role, Path(raw.strip()).expanduser().resolve()))
+        else:
+            parsed.append(parse_slide(spec, index))
     inputs = []
     opened = []
     for label, path in parsed:
@@ -269,6 +278,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         inputs.append(
             {
                 "label": label,
+                **({"layout_id": roles[len(inputs)]} if "layout_plan" in visual_payload else {}),
                 "path": str(path),
                 "sha256": sha256_file(path),
                 "width": width,
@@ -276,7 +286,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 "exact_16_9": True,
             }
         )
-        opened.append(image.convert("RGB"))
+        opened.append(image.convert("RGB").resize(thumb, getattr(Image, "Resampling", Image).LANCZOS))
         image.close()
 
     output_path = args.output.expanduser().resolve()
@@ -298,20 +308,19 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     title = args.title or f"模板总览 · {tokens['name']}"
     draw.rounded_rectangle((56, 28, 72, 78), radius=8, fill=tokens["primary"])
     draw.text((90, 30), truncate(draw, title, fonts["title"], 1350), font=fonts["title"], fill=ink)
-    draw.text((1610, 40), "1920×1080 · 3×2", font=fonts["label"], fill=muted)
+    draw.text((1610, 40), f"1920×1080 · {cols}×{rows}", font=fonts["label"], fill=muted)
 
-    grid_width = GRID_COLUMNS * THUMB_SIZE[0] + (GRID_COLUMNS - 1) * GRID_GAP_X
-    grid_left = (CANVAS_SIZE[0] - grid_width) // 2
-    resized_filter = getattr(Image, "Resampling", Image).LANCZOS
+    grid_height = rows * (thumb[1]+LABEL_HEIGHT) + (rows-1)*GRID_GAP_Y
     for index, ((label, _), image) in enumerate(zip(parsed, opened)):
-        row, column = divmod(index, GRID_COLUMNS)
-        x = grid_left + column * (THUMB_SIZE[0] + GRID_GAP_X)
-        y = GRID_TOP + row * (THUMB_SIZE[1] + LABEL_HEIGHT + GRID_GAP_Y)
-        thumbnail = image.resize(THUMB_SIZE, resized_filter)
-        canvas.paste(thumbnail, (x, y))
-        draw.rectangle((x, y, x + THUMB_SIZE[0] - 1, y + THUMB_SIZE[1] - 1), outline=border, width=2)
+        row, column = divmod(index, cols)
+        occupied = min(cols, len(parsed)-row*cols)
+        left = (CANVAS_SIZE[0] - occupied*thumb[0] - (occupied-1)*GRID_GAP_X) // 2
+        x = left + column * (thumb[0] + GRID_GAP_X)
+        y = GRID_TOP + (708-grid_height)//2 + row * (thumb[1] + LABEL_HEIGHT + GRID_GAP_Y)
+        canvas.paste(image, (x, y))
+        draw.rectangle((x-1, y-1, x+thumb[0], y+thumb[1]), outline=border, width=1)
         label_text = f"{index + 1:02d}  {label}"
-        draw.text((x + 2, y + THUMB_SIZE[1] + 5), truncate(draw, label_text, fonts["label"], THUMB_SIZE[0] - 4), font=fonts["label"], fill=ink)
+        draw.text((x + 2, y + thumb[1] + 5), truncate(draw, label_text, fonts["label"], thumb[0] - 4), font=fonts["label"], fill=ink)
         image.close()
 
     draw.rounded_rectangle(PANEL_BOX, radius=18, fill=panel_fill, outline=border, width=2)
@@ -358,8 +367,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "sha256": sha256_file(output_path),
             "width": CANVAS_SIZE[0],
             "height": CANVAS_SIZE[1],
-            "layout": "3x2",
-            "thumbnail_size": list(THUMB_SIZE),
+            "layout": f"{cols}x{rows}",
+            "thumbnail_size": list(thumb),
         },
         "visual_system": {
             "path": str(visual_path),

@@ -331,6 +331,14 @@ def main() -> int:
     if pillow_required and not pillow_found:
         add_issue(errors, "Pillow is missing from this Python interpreter; use the bundled artifact runtime or an environment with Pillow installed.")
 
+    for module, needed in (("docx", args.require_docx), ("pptx", args.require_editable or "editable-deck" in targets)):
+        if needed:
+            found = importlib.util.find_spec(module) is not None
+            checks.append({"id":"python-"+module,"required":True,"found":found,"executable":sys.executable,
+                           "status":"passed" if found else "failed"})
+            if not found:
+                add_issue(errors, f"Missing python-{module} in {sys.executable}; select a compatible runtime.")
+    privacy_blocked = args.data_handling == "local-only" and (args.require_editable or "editable-deck" in targets)
     privacy_details: dict[str, Any] = {
         "mode": args.data_handling,
         "remote_image_generation_allowed": args.data_handling == "standard",
@@ -349,14 +357,14 @@ def main() -> int:
         ]
         if set(targets) & {"style-options", "template", "image-deck"}:
             privacy_warnings.append("Selected visual stages require a local/native visual route; built-in imagegen is disabled.")
-        if "editable-deck" in targets:
-            privacy_warnings.append("Editable conversion must disable every remote image backend and external OCR path.")
+        if privacy_blocked:
+            add_issue(errors, "Current editppt cannot disable its image backend. Fully local reconstruction is blocked before prepare; offline OCR alone is not local-only.")
     for message in privacy_warnings:
         add_issue(warnings, message)
     checks.append(
         {
             "id": "privacy",
-            "status": "passed_with_warnings" if privacy_warnings else "passed",
+            "status": "failed" if privacy_blocked else "passed_with_warnings" if privacy_warnings else "passed",
             **privacy_details,
             "warnings": privacy_warnings,
         }
@@ -524,9 +532,9 @@ def main() -> int:
             "pptx": args.require_pptx,
             "editable": args.require_editable,
             "mapped_checks": {
-                "docx": ["libreoffice", "pdftoppm"],
+                "docx": ["python-docx", "libreoffice", "pdftoppm"],
                 "pptx": ["libreoffice", "pdftoppm"],
-                "editable": ["editppt", "libreoffice", "pdftoppm"],
+                "editable": ["python-pptx", "editppt", "libreoffice", "pdftoppm", "offline-ocr"],
                 "image-text-verification": ["offline-ocr"],
             },
         },

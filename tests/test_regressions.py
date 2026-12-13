@@ -11,6 +11,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import artifact_contracts as ac
+import brief_modes as bm
 import local_runtime as rt
 import offline_prepare as op
 import page_reuse as reuse
@@ -149,6 +150,68 @@ class OfflineTests(LocalCase):
 
 
 class StateTests(LocalCase):
+    def test_outline_change_stales_existing_plan_but_not_the_report(self):
+        self.state_command("init",self.root,"--start-at","report","--stop-after","image-deck")
+        self.state_command("record",self.root,"--preference","outline_mode=broken",success=False)
+        self.state_command("record",self.root,"--preference","outline_mode=smart")
+        self.state_command("set-stage",self.root,"outline","--status","running")
+        self.state_command("record",self.root,"--preference","outline_mode=rebuild")
+        state = json.loads((self.root / ps.MANIFEST_NAME).read_text())
+        self.assertEqual(state["preferences"]["outline_mode"], "rebuild")
+        self.assertEqual(state["stages"]["report"]["status"], "pending")
+        for stage in ("outline","style-options","image-deck"):
+            self.assertEqual(state["stages"][stage]["status"], "stale")
+
+    def test_default_init_matches_planner_and_explicit_standard(self):
+        planned = bm.plan({})
+        self.assertEqual((planned["quality"], planned["previews"]), ("standard", 2))
+        self.state_command("init", self.root)
+        default = json.loads((self.root / ps.MANIFEST_NAME).read_text())
+        explicit = self.root / "explicit"
+        self.state_command("init", explicit, "--quality", "standard")
+        standard = json.loads((explicit / ps.MANIFEST_NAME).read_text())
+        self.assertEqual(default["preferences"]["quality"], planned["quality"])
+        self.assertEqual(default["targets"], standard["targets"])
+        self.assertIn("style-options", default["targets"])
+        self.assertNotIn("template", default["targets"])
+
+    def test_retarget_uses_standard_when_quality_missing_and_preserves_saved_choice(self):
+        for quality in (None, "standard", "premium"):
+            with self.subTest(quality=quality):
+                project = self.root / (quality or "legacy")
+                flags = ["--quality", quality] if quality else []
+                self.state_command("init", project, "--start-at", "outline", "--stop-after", "outline", *flags)
+                path = project / ps.MANIFEST_NAME
+                if quality is None:
+                    legacy = json.loads(path.read_text())
+                    legacy["preferences"].pop("quality", None)
+                    self.write(path, legacy)
+                self.state_command("retarget", project, "--stop-after", "image-deck")
+                updated = json.loads(path.read_text())
+                self.assertIn("style-options", updated["targets"])
+                self.assertEqual("template" in updated["targets"], quality == "premium")
+                self.assertEqual(updated["preferences"]["quality"], quality or "standard")
+
+    def test_default_respects_explicit_template_requests(self):
+        for flag, value in (("--target", "template"), ("--deliverable", "template-overview")):
+            with self.subTest(flag=flag):
+                project = self.root / value
+                self.state_command("init", project, flag, value)
+                state = json.loads((project / ps.MANIFEST_NAME).read_text())
+                self.assertIn("template", state["targets"])
+                if flag == "--target":
+                    self.assertEqual(state["targets"], ["template"])
+
+    def test_quick_mode_retarget_keeps_optional_stages_off(self):
+        self.state_command("init",self.root,"--start-at","outline","--stop-after","image-deck","--quality","quick")
+        self.state_command("retarget",self.root,"--stop-after","editable-deck")
+        obj=json.loads((self.root/"ppt-gen-state.json").read_text())
+        self.assertEqual(obj["targets"],["outline","image-deck","editable-deck"])
+
+    def test_standard_explicit_template_is_not_skipped(self):
+        self.state_command("init",self.root,"--start-at","outline","--stop-after","image-deck",
+                           "--deliverable","template-overview","--quality","standard")
+        self.assertIn("template",json.loads((self.root/"ppt-gen-state.json").read_text())["targets"])
     def qa_state(self, typed=True):
         project = self.root / "project"
         self.state_command("init", project, "--start-at", "qa-package", "--stop-after", "qa-package", "--deliverable", "qa-report")
@@ -283,6 +346,25 @@ class ReuseTests(LocalCase):
         ledger, visual, index = self.fixture()
         visual.write_text("changed")
         self.assertTrue(all(p["action"] == "regenerate" for p in reuse.plan(ledger, visual, index)["pages"]))
+
+    def test_notes_only_change_and_insert(self):
+        ledger, visual, index = self.fixture()
+        ledger["slides"][0]["speaker_takeaway"]="rehearse"
+        ledger["slides"].insert(0,dict(id="new",page=1))
+        for i,s in enumerate(ledger["slides"],1):
+            s["page"]=i
+        plan=reuse.plan(ledger,visual,index)
+        self.assertEqual(plan["impact"], {"regenerate":1,"reuse-candidate":2})
+        self.assertEqual(plan["check_numbering"],[2,3])
+
+    def test_reorder_and_visible_footer(self):
+        ledger,visual,index=self.fixture()
+        ledger["slides"].reverse()
+        for i,s in enumerate(ledger["slides"],1):
+            s["page"]=i
+        self.assertEqual(reuse.plan(ledger,visual,index)["impact"]["regenerate"],0)
+        ledger["slides"][0]["footer"]="updated"
+        self.assertEqual(reuse.plan(ledger,visual,index)["impact"]["regenerate"],1)
 
     def test_corrupted_image_is_not_reused(self):
         ledger, visual, index = self.fixture()

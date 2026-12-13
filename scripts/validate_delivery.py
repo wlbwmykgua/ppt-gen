@@ -30,9 +30,12 @@ from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
 from artifact_contracts import CLI_DELIVERABLE_ROLES, matching_import
+import layout_plan
+import slide_prompts
 from local_runtime import configure_cache, recognize_image, render_pages
 from speech_timing import validate_timing, parse_duration_seconds, expected_entry_duration
 from offline_prepare import validate_report as validate_offline_preparation
+from slide_roles import title_for, shapes as visible_shapes, P, A, lines as shape_lines
 
 try:
     from project_state import detect_drift as project_state_detect_drift
@@ -106,6 +109,9 @@ OBSERVED_TEXT_FIELDS = (
 )
 NOTE_TEXT_FIELDS = (
     "required_text",
+    "speaker",
+    "cut",
+    "demo_fallback",
     "goal",
     "script",
     "speaker_notes",
@@ -1066,24 +1072,24 @@ def slide_related_text(package: PackageInfo, slide_part: str) -> list[str]:
     return output
 
 
-def slide_title(root: ET.Element, paragraphs: list[str]) -> str:
-    for shape in root.iter(P_SHAPE):
-        is_title = any(
-            local_name(node.tag) == "ph" and node.attrib.get("type") in {"title", "ctrTitle"}
-            for node in shape.iter()
-        )
-        if is_title:
-            text = "".join(node.text or "" for node in shape.iter(A_TEXT)).strip()
-            if text:
-                return text
-    return paragraphs[0] if paragraphs else ""
+def slide_title(root: ET.Element, paragraphs: list[str], height=6858000) -> str:
+    return title_for(root, paragraphs, height)[0]
 
 
-def slide_text_objects(root: ET.Element) -> tuple[dict[str, str], str]:
+def slide_text_objects(root: ET.Element, height=6858000) -> tuple[dict[str, str], str]:
     """Extract stable OOXML shape identities for revision checkpoint binding."""
     output: dict[str, str] = {}
-    title_id = ""
-    for shape in root.iter(P_SHAPE):
+    heading, sid = title_for(root, height=height)
+    title_id = "shape-" + sid if sid else ""
+    if title_id:
+        output["title"] = heading
+    for shape, nv, _ in visible_shapes(root):
+        if shape.tag == P+"graphicFrame" and nv is not None:
+            for row, tr in enumerate(shape.iter(A+"tr"), 1):
+                for col, tc in enumerate(tr.findall(A+"tc"), 1):
+                    output[f"table:{nv.get('id')}/r{row}/c{col}"] = "\n".join(shape_lines(tc))
+        if shape.tag != P_SHAPE:
+            continue
         non_visual = next(
             (node for node in shape.iter() if local_name(node.tag) == "cNvPr"),
             None,
@@ -1100,21 +1106,12 @@ def slide_text_objects(root: ET.Element) -> tuple[dict[str, str], str]:
             output[f"id:{shape_id}"] = text
         if shape_name:
             output[f"name:{shape_name}"] = text
-        is_title = any(
-            local_name(node.tag) == "ph" and node.attrib.get("type") in {"title", "ctrTitle"}
-            for node in shape.iter()
-        )
-        if is_title:
-            title_id = canonical
-            output["title"] = text
     return output, title_id
 
 
 def shape_hidden(node: ET.Element) -> bool:
-    for child in node.iter():
-        if local_name(child.tag) == "cNvPr" and str(child.attrib.get("hidden", "")).casefold() in {"1", "true"}:
-            return True
-    return False
+    nv = node.find("./*/"+P+"cNvPr")
+    return nv is not None and nv.get("hidden","").casefold() in {"1","true"}
 
 
 def node_or_ancestor_hidden(node: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
@@ -1347,12 +1344,13 @@ def analyze_slide_objects(
     fingerprints: dict[str, tuple[str, int]] = {}
     visible_text: list[str] = []
 
+    boxes = {obj:box for obj, _, box in visible_shapes(root)}
     for shape in root.iter(P_SHAPE):
         if node_or_ancestor_hidden(shape, parents):
             continue
         text_paragraphs = xml_paragraphs(shape, A_PARAGRAPH, A_TEXT)
         text = "\n".join(text_paragraphs)
-        box = shape_bbox(shape)
+        box = boxes.get(shape,shape_bbox(shape))
         inherited_placeholder = box is None and bool(text)
         if text and (bbox_is_meaningful_text(box, width, height) or inherited_placeholder):
             native_text_shapes += 1
@@ -1364,7 +1362,7 @@ def analyze_slide_objects(
     for frame in root.iter(P_GRAPHIC_FRAME):
         if node_or_ancestor_hidden(frame, parents):
             continue
-        coverage = bbox_coverage(shape_bbox(frame), width, height)
+        coverage = bbox_coverage(boxes.get(frame,shape_bbox(frame)), width, height)
         has_native_payload = any(local_name(node.tag) in {"tbl", "chart", "relIds"} for node in frame.iter())
         if coverage >= 1e-6 and has_native_payload:
             meaningful_objects += 1
@@ -1400,7 +1398,7 @@ def analyze_slide_objects(
             continue
         picture_count += 1
         part = picture_part(picture, relationships)
-        coverage = bbox_coverage(shape_bbox(picture), width, height)
+        coverage = bbox_coverage(boxes.get(picture,shape_bbox(picture)), width, height)
         if part:
             if part not in fingerprints:
                 fingerprint = embedded_fingerprint(package, part)
@@ -1511,14 +1509,14 @@ def pptx_info(
         if hits:
             add(result, "errors", f"{label} contains placeholder markers {hits} on slide {index}")
         text = "\n".join(paragraphs + related)
-        title = slide_title(slide_root, paragraphs)
+        title = slide_title(slide_root, paragraphs, height)
         native_text_shapes, meaningful, picture_count, full_parts, fingerprints, visible_paragraphs = analyze_slide_objects(
             package, slide_root, part, width, height, full_slide_threshold
         )
         semantic_fingerprint = slide_semantic_fingerprint(package, slide_root, part)
-        text_objects, title_object_id = slide_text_objects(slide_root)
+        text_objects, title_object_id = slide_text_objects(slide_root, height)
         visible_text = "\n".join(value for value in visible_paragraphs if normalize_text(value))
-        visible_title = slide_title(slide_root, visible_paragraphs)
+        visible_title = slide_title(slide_root, visible_paragraphs, height)
         slide = SlideInfo(
             index=index,
             part=part,
@@ -2688,6 +2686,7 @@ def validate_style_options(
     result: dict[str, Any],
     require_selection: bool = True,
     data_handling: str | None = None,
+    ledger: Path | None = None,
 ) -> None:
     resolved = path.expanduser().resolve()
     data = parse_json_file(resolved, "style-options", result)
@@ -2699,6 +2698,13 @@ def validate_style_options(
     comparison_id = data.get("comparison_content_id")
     if not isinstance(comparison_id, str) or not comparison_id.strip():
         add(result, "errors", "style-options requires comparison_content_id")
+    if "layout_plan" in data:
+        try:
+            layout_plan.check(data["layout_plan"], ledger)
+            if data["layout_plan"]["comparison_content_id"] != comparison_id:
+                raise ValueError("preview is not the planned comparison page")
+        except (KeyError, TypeError, ValueError, OSError) as exc:
+            add(result, "errors", f"style-options layout plan: {exc}")
     candidates = data.get("candidates")
     if not isinstance(candidates, list) or not 2 <= len(candidates) <= 3:
         add(result, "errors", "style-options must contain 2 or 3 candidates")
@@ -2757,6 +2763,8 @@ def validate_style_options(
             add(result, "errors", f"style-options candidate {candidate_id} prompt_file path must be absolute")
         elif not resolve_local_path(resolved.parent, prompt_value).is_file():
             add(result, "errors", f"style-options candidate {candidate_id} prompt_file is missing")
+        elif "layout_plan" in data and candidate.get("prompt_sha256") != sha256_file(Path(prompt_value)):
+            add(result, "errors", f"style-options candidate {candidate_id} prompt changed or not bound")
         valid_ids.add(candidate_id)
     if len(set(image_hashes)) != len(image_hashes):
         add(result, "errors", "style-options candidates are not visually distinct files (duplicate SHA-256)")
@@ -2779,6 +2787,7 @@ def validate_visual_system(
     result: dict[str, Any],
     style_options_path: Path | None = None,
     data_handling: str | None = None,
+    ledger: Path | None = None,
 ) -> None:
     resolved = path.expanduser().resolve()
     data = parse_json_file(resolved, "visual-system", result)
@@ -2801,6 +2810,8 @@ def validate_visual_system(
         style_data = parse_json_file(expected_style, "style-options linkage", result)
         if isinstance(style_data, dict) and selected_id != style_data.get("selected_id"):
             add(result, "errors", "visual-system selected_id does not match style-options selected_id")
+        if isinstance(style_data, dict) and style_data.get("layout_plan") != data.get("layout_plan"):
+            add(result, "errors", "visual-system and style-options layout plans differ")
     elif source_style is not None or source_style_hash is not None or selected_id is not None:
         add(result, "warnings", "visual-system style linkage could not be reconciled without --style-options")
     if not normalize_text(data.get("name")):
@@ -2849,10 +2860,12 @@ def validate_visual_system(
         if not isinstance(minimum_size, (int, float)) or isinstance(minimum_size, bool) or minimum_size <= 0:
             add(result, "errors", "visual-system footer requires positive minimum_size_pt")
     layouts = data.get("layouts")
-    layout_names = [normalize_text(item) for item in layouts] if isinstance(layouts, list) else []
-    expected_layouts = {"cover", "section", "narrative", "comparison", "data-chart", "conclusion"}
-    if len(layout_names) != 6 or set(layout_names) != expected_layouts:
-        add(result, "errors", f"visual-system layouts must be exactly {sorted(expected_layouts)}")
+    try:
+        layout_plan.layout_ids(data)
+        if "layout_plan" in data and ledger:
+            layout_plan.check(data["layout_plan"], ledger)
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        add(result, "errors", f"visual-system layout plan: {exc}")
     result["metrics"]["visual_system_layouts"] = len(layouts) if isinstance(layouts, list) else 0
 
 
@@ -2862,14 +2875,26 @@ def validate_template_layouts(
     min_width: int,
     min_height: int,
     composer_path: Path | None,
+    visual_path: Path | None = None,
 ) -> None:
+    roles, dynamic = list(layout_plan.LEGACY), False
+    if visual_path:
+        visual = parse_json_file(visual_path, "visual-system", result)
+        if not isinstance(visual, dict):
+            return
+        try:
+            roles = layout_plan.layout_ids(visual)
+            dynamic = "layout_plan" in visual
+        except (KeyError, TypeError, ValueError, OSError) as exc:
+            add(result, "errors", f"cannot determine template roles: {exc}")
+            return
     resolved = directory.expanduser().resolve()
     if not resolved.is_dir():
         add(result, "errors", f"template layout directory missing: {resolved}")
         return
     images = [path for path in resolved.iterdir() if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS]
-    if len(images) != 6:
-        add(result, "errors", f"template layout directory must contain exactly six PNG/JPEG images, found {len(images)}")
+    if len(images) != len(roles):
+        add(result, "errors", f"expected {len(roles)} layout images, found {len(images)}")
     if composer_path is not None:
         # Composer inputs are the explicit semantic/order authority. Numeric
         # filenames are required only when no such manifest exists.
@@ -2895,7 +2920,7 @@ def validate_template_layouts(
             path.name for path, digest in layout_hashes.items()
             if sum(other == digest for other in layout_hashes.values()) > 1
         )
-        add(result, "errors", f"template layout images must be six distinct files; duplicate content: {duplicates}")
+        add(result, "errors", f"template layout images must be distinct; duplicate content: {duplicates}")
 
     if composer_path is None:
         add(result, "warnings", "template layout semantics are unverified without --template-composer inputs")
@@ -2912,8 +2937,8 @@ def validate_template_layouts(
             if composer.get("geometry_source") != "local-pillow":
                 add(result, "errors", "template composer geometry_source must be 'local-pillow'")
         inputs = composer.get("inputs") if isinstance(composer, dict) else None
-        if not isinstance(inputs, list) or len(inputs) != 6:
-            add(result, "errors", "template composer inputs must contain exactly six layout entries")
+        if not isinstance(inputs, list) or len(inputs) != len(roles):
+            add(result, "errors", f"template composer must contain exactly {len(roles)} layout entries")
         else:
             composer_paths: set[Path] = set()
             semantic_labels: list[str] = []
@@ -2950,7 +2975,7 @@ def validate_template_layouts(
                 except (TypeError, ValueError, OSError, UnidentifiedImageError) as exc:
                     add(result, "errors", f"template composer input {index} has invalid image metadata: {exc}")
                 label_value = entry.get("layout_id") or entry.get("label") or entry.get("name")
-                semantic = normalize_layout_semantic(label_value)
+                semantic = entry.get("layout_id") if dynamic else normalize_layout_semantic(label_value)
                 if semantic is None:
                     add(result, "errors", f"template composer input {index} has unknown layout label {label_value!r}")
                 else:
@@ -2959,9 +2984,8 @@ def validate_template_layouts(
                 missing = sorted(path.name for path in set(layout_hashes) - composer_paths)
                 extras = sorted(str(path) for path in composer_paths - set(layout_hashes))
                 add(result, "errors", f"template composer inputs do not exactly match layout directory: missing={missing}, extra={extras}")
-            required_semantics = {"cover", "section", "narrative", "comparison", "data-chart", "conclusion"}
-            if len(semantic_labels) != 6 or set(semantic_labels) != required_semantics:
-                add(result, "errors", f"template composer layout labels must cover exactly {sorted(required_semantics)}")
+            if (semantic_labels != roles if dynamic else sorted(semantic_labels) != sorted(roles)):
+                add(result, "errors", f"template composer layout labels must match {roles}")
     result["metrics"]["template_layouts"] = len(images)
     result["metrics"]["template_layout_dimensions"] = dimensions
 
@@ -3049,8 +3073,13 @@ def validate_template_overview(
     output_path_value = output.get("path") or composer.get("overview_path")
     if not isinstance(output_path_value, str) or resolve_local_path(composer_path.expanduser().resolve().parent, output_path_value) != resolved:
         add(result, "errors", "template composer output.path does not match --template-overview")
-    if output.get("width") != 1920 or output.get("height") != 1080 or output.get("layout") != "3x2":
-        add(result, "errors", "template composer output must record 1920x1080 and layout='3x2'")
+    try:
+        inputs = composer.get("inputs")
+        cols, rows, expected = layout_plan.grid(len(inputs) if isinstance(inputs, list) else 0)
+        if (output.get("width"), output.get("height"), output.get("layout"), thumbnail) != (1920,1080,f"{cols}x{rows}",expected):
+            add(result, "errors", "template overview geometry differs from deterministic grid")
+    except ValueError as exc:
+        add(result, "errors", f"invalid template geometry: {exc}")
     overview_hash = output.get("sha256") or composer.get("overview_sha256") or composer.get("sha256")
     if not isinstance(overview_hash, str) or overview_hash.casefold() != sha256_file(resolved).casefold():
         add(result, "errors", "template composer overview SHA-256 is missing or mismatched")
@@ -4360,6 +4389,7 @@ or bound standalone JSON whose pages and final_validation reference hashed passe
     parser.add_argument("--report", type=Path, help="Report DOCX")
     parser.add_argument("--report-render-evidence", type=Path, help="Hash-bound ppt-gen.render-evidence JSON for ordered report page renders")
     parser.add_argument("--outline", type=Path, help="Outline DOCX, Markdown, text, or JSON")
+    parser.add_argument("--prompts-only", action="store_true", help="Validate --outline as a compiled prompts.md, not a narrative outline")
     parser.add_argument("--speaker-notes", type=Path, help="Speaker-notes DOCX with one '第 N 页'/'Slide N' section per slide")
     parser.add_argument("--speaker-notes-render-evidence", type=Path, help="Hash-bound ppt-gen.render-evidence JSON for ordered notes page renders")
     parser.add_argument("--image-pptx-render-evidence", type=Path, help="Hash-bound ppt-gen.render-evidence JSON for ordered image-PPTX slide renders")
@@ -4382,8 +4412,8 @@ or bound standalone JSON whose pages and final_validation reference hashed passe
     parser.add_argument("--offline-preparation", type=Path, help="Hash-bound guarded prepare and actual offline OCR execution record")
     parser.add_argument("--structural-only", action="store_true", help="Diagnostic smoke-test mode: waive final cross-artifact bundles; never use for completion or delivery")
     parser.add_argument("--style-options", type=Path, help="style-options.json with 2-3 hashed exact-16:9 candidates and selected_id")
-    parser.add_argument("--visual-system", type=Path, help="visual-system.json with palette, typography, geometry, and six layouts")
-    parser.add_argument("--template-layouts", type=Path, help="Directory containing exactly six exact-16:9 layouts; numbering is required only without composer inputs")
+    parser.add_argument("--visual-system", type=Path, help="visual-system.json with tokens and planned layouts")
+    parser.add_argument("--template-layouts", type=Path, help="One distinct exact-16:9 specimen per planned role")
     parser.add_argument("--template-overview", type=Path, help="Exact 1920x1080 template overview PNG")
     parser.add_argument("--template-composer", type=Path, help="Optional composer JSON whose thumbnail_size and overview hash are checked")
     parser.add_argument("--min-image-width", type=positive_int, default=1, help="Optional minimum decoded slide-image width (default: 1 for legacy compatibility)")
@@ -4736,6 +4766,8 @@ def main() -> None:
             "report render evidence",
             result,
         )
+    if args.prompts_only and (not args.outline or args.outline.suffix.lower() != ".md"):
+        add(result, "errors", "--prompts-only requires --outline pointing to compiled Markdown")
     if args.outline:
         outline = args.outline.expanduser().resolve()
         outline_text: str | None = None
@@ -4744,7 +4776,13 @@ def main() -> None:
             outline_text = outline_info.text if outline_info is not None else None
         else:
             outline_text = validate_text_outline(outline, result)
-        reconcile_outline_to_slide_copy(outline_text, slide_copy, result)
+        if args.prompts_only:
+            try:
+                slide_prompts.verify_handout(outline_text, slide_copy)
+            except (KeyError, ValueError, TypeError) as exc:
+                add(result, "errors", f"invalid prompt handout: {exc}")
+        else:
+            reconcile_outline_to_slide_copy(outline_text, slide_copy, result)
 
     if args.style_options:
         targets = state_data.get("targets", []) if isinstance(state_data, dict) else []
@@ -4763,6 +4801,7 @@ def main() -> None:
             result,
             require_style_selection,
             active_data_handling,
+            args.slide_copy_ledger,
         )
     if args.visual_system:
         validate_visual_system(
@@ -4770,6 +4809,7 @@ def main() -> None:
             result,
             args.style_options,
             active_data_handling,
+            args.slide_copy_ledger,
         )
     if args.template_layouts:
         validate_template_layouts(
@@ -4778,6 +4818,7 @@ def main() -> None:
             effective_min_width,
             effective_min_height,
             args.template_composer,
+            args.visual_system,
         )
     if args.template_overview:
         validate_template_overview(
@@ -4915,7 +4956,8 @@ def main() -> None:
 
     if args.speaker_notes or args.ppt_notes_pptx:
         requested_duration = (state_data or {}).get("preferences", {}).get("requested_duration_seconds")
-        validate_timing(notes_data, notes_ledger, result, requested_duration, args.duration_tolerance_percent)
+        validate_timing(notes_data, notes_ledger, result, requested_duration, args.duration_tolerance_percent,
+                        (state_data or {}).get("preferences", {}))
     compare_counts(counts, args.expected_slides, result)
     finalize_status(result)
     result["artifacts"] = collect_artifacts(args, result)

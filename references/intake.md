@@ -37,7 +37,7 @@ Choose one source policy:
 |---|---|
 | Brief topic or loose notes | `report` |
 | Substantive DOCX/PDF/Markdown report | `outline` |
-| Complete page-by-page outline | `style-options` |
+| Complete page-by-page outline | `style-options` after reading in preserve mode; `outline` if optimization or restructuring was requested |
 | Approved style/brand/template | `template` or `image-deck` |
 | Slide images, scanned PDF, image-only PPTX | `editable-deck` |
 | Existing editable PPTX plus revision | `deck-revision` |
@@ -90,7 +90,8 @@ The preflight JSON must record app/CLI/font availability, OCR and image-backend 
 - Story grammar: comparison + data + charts only when reliable data supports them; otherwise timeline, matrix, flow, or qualitative framework.
 - Source policy: `faithful` for supplied substantive material; `verify-update` for a bare topic requiring research.
 - Data handling: ask or infer `standard`; never infer `local-only` away from an explicit confidentiality request.
-- Style previews: three by default, two when speed matters.
+- Style previews: two in standard, three in premium, none by default in quick; explicit requests override defaults. See [workflow-options.md](workflow-options.md).
+- New design only: infer separate content depth and visual whitespace. If unresolved and material, ask once whether the user wants a stage talk, a balanced classroom slide, or a reading document. "留白多" means more connected quiet space, not less evidence. Read the full outline and compile the layout plan before any content-specific previews. Never ask users to name layout IDs or choose a fixed set of page types.
 - Editable conversion: `image-to-editable-ppt`, offline OCR/hints, no PaddleOCR token.
 - Speaker notes: 45–90 seconds per content page and 20–40 seconds for a cover when time is unspecified.
 - Files: isolated project directory, absolute paths, versioned outputs, no original overwrite.

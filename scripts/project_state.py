@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from artifact_contracts import CLI_DELIVERABLE_ROLES
+from brief_modes import DEFAULT_QUALITY, OPTIONS, OUTLINE_MODES, filter_targets
 from speech_timing import number as timing_number
 from file_lock import exclusive_lock
 
@@ -875,6 +876,8 @@ def manifest_errors(data: Any) -> list[str]:
         errors.append("preferences must be an object")
     elif data["preferences"].get("offline_ocr") is not True:
         errors.append("preferences.offline_ocr must be true")
+    elif data["preferences"].get("outline_mode", "preserve") not in OUTLINE_MODES:
+        errors.append("unrecognized outline_mode")
     policies = data.get("policies")
     if policies is not None:
         if not isinstance(policies, dict):
@@ -1200,7 +1203,7 @@ def migrate_v1(raw: dict[str, Any], path: Path, backup: Path) -> dict[str, Any]:
         "stop_after": stop_after,
         "targets": targets,
         "current_stage": None,
-        "preferences": {**preferences, "canvas_ratio": "16:9", "offline_ocr": True},
+        "preferences": {"quality": DEFAULT_QUALITY, **preferences, "canvas_ratio": "16:9", "offline_ocr": True},
         "policies": {
             "source_policy": preferences.get("source_policy")
             if preferences.get("source_policy") in SOURCE_POLICIES
@@ -1317,6 +1320,10 @@ def cmd_init(args: argparse.Namespace) -> None:
         if stop_idx < start_idx:
             raise SystemExit("--stop-after cannot precede --start-at")
         raw_targets = args.target or default_route_targets(args.start_at, args.stop_after)
+        if not args.target:
+            raw_targets = filter_targets(
+                raw_targets, args.quality, args.deliverable or [], (args.start_at, args.stop_after)
+            )
         targets = canonical_targets(raw_targets, args.start_at, args.stop_after)
         deliverables = canonical_deliverables(args.deliverable or [])
         validate_deliverable_route(deliverables, targets)
@@ -1333,7 +1340,7 @@ def cmd_init(args: argparse.Namespace) -> None:
             "stop_after": args.stop_after,
             "targets": targets,
             "current_stage": targets[0],
-            "preferences": {"canvas_ratio": "16:9", "offline_ocr": True},
+            "preferences": {"canvas_ratio": "16:9", "offline_ocr": True, "quality": args.quality},
             "policies": {
                 "source_policy": args.source_policy,
                 "data_handling": args.data_handling,
@@ -1481,14 +1488,25 @@ def cmd_record(args: argparse.Namespace) -> None:
         policies["ocr_policy"] = "offline"
         policies["ask_for_ocr_token"] = False
         old_style = selected_style(data)
-        old_duration = data["preferences"].get("requested_duration_seconds")
+        timing_changed = any(k in preferences and preferences[k] != data["preferences"].get(k)
+                             for k in ("requested_duration_seconds","duration_mode","reserve_seconds","demo_seconds","speakers"))
+        if preferences.get("duration_mode","approximate") not in ("approximate","strict"):
+            raise SystemExit("duration_mode must be approximate or strict")
         if "requested_duration_seconds" in preferences:
             try:
                 timing_number(preferences["requested_duration_seconds"], "requested_duration_seconds", 1, 86400)
             except ValueError as exc:
                 raise SystemExit(str(exc)) from exc
+        if "outline_mode" in preferences:
+            if preferences["outline_mode"] not in OUTLINE_MODES:
+                raise SystemExit("outline_mode must be preserve, smart or rebuild")
+            if preferences["outline_mode"] != data["preferences"].get("outline_mode"):
+                dependent = [s for s in data["targets"] if STAGES.index(s) >= STAGES.index("outline")]
+                if any(data["stages"][s]["status"] != "pending" or data["stages"][s]["artifacts"]
+                       or data["stages"][s]["pages"] for s in dependent):
+                    invalidate_from(data, dependent[0], include_stage=True, reason="outline mode changed")
         data["preferences"].update(preferences)
-        if "requested_duration_seconds" in preferences and old_duration != preferences["requested_duration_seconds"]:
+        if timing_changed:
             affected = next((stage for stage in ("speaker-notes", "qa-package") if stage in data["targets"]), None)
             if affected and (data["stages"][affected]["status"] != "pending" or data["stages"][affected]["artifacts"] or data["stages"][affected]["pages"]):
                 invalidate_from(data, affected, include_stage=True, reason="user-requested speaking duration changed")
@@ -1751,6 +1769,9 @@ def cmd_retarget(args: argparse.Namespace) -> None:
         deliverable_set.update(args.add_deliverable or [])
         deliverable_set.difference_update(args.remove_deliverable or [])
         deliverables = canonical_deliverables(list(deliverable_set))
+        if not args.target and (args.start_at or args.stop_after):
+            quality = data["preferences"].setdefault("quality", DEFAULT_QUALITY)
+            targets = filter_targets(targets, quality, deliverables, (start_at, stop_after))
         validate_deliverable_route(deliverables, targets)
         data["start_at"] = start_at
         data["stop_after"] = stop_after
@@ -2165,6 +2186,10 @@ def build_parser() -> argparse.ArgumentParser:
     init = sub.add_parser("init", help="create a schema-v2 ppt-gen-state.json")
     init.add_argument("project_dir")
     init.add_argument("--name")
+    init.add_argument(
+        "--quality", choices=OPTIONS["quality"], default=DEFAULT_QUALITY,
+        help="Visual production cost (default: %(default)s); explicit targets take precedence.",
+    )
     init.add_argument("--mode", choices=sorted(MODES), default="guided")
     init.add_argument("--source-policy", choices=sorted(SOURCE_POLICIES), default="verify-update")
     init.add_argument(

@@ -41,7 +41,7 @@ Look up discoverable facts rather than asking the user to do research. Follow `g
 ## Respect arbitrary entry and exit points
 
 - Report-only: discuss purpose, depth, structure, evidence, and writing tone; no slide count, speaking duration, palette, or extra deck.
-- Existing report/outline: inspect and preserve accepted content; refine only unresolved downstream presentation choices. A better story is not permission to rewrite source claims.
+- Existing report/outline: use the [editorial modes](workflow-options.md) to distinguish permission to structure a report for presentation from permission to change an existing page sequence. When useful, recommend one concrete change and ask about its scope. Never silently rewrite source claims.
 - Faithful image-to-editable conversion: settle page scope, fidelity/editability tradeoffs, and privacy; skip topic-development and redesign questions.
 - Script-only: use the actual deck order and content. Ask only material delivery/audience questions; if no duration was requested, propose a natural estimate without making a time choice mandatory.
 - Bounded revisions or QA-only: do not expand a precise task into a new presentation strategy. If the request already specifies and authorizes the complete plan, record that as confirmation and proceed; do not ask for duplicate approval.

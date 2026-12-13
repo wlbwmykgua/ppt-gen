@@ -14,7 +14,7 @@ them in that environment rather than copying absolute paths from this Mac.
 - Idea refinement uses `grill-me` → `grilling` when available. These are separately
   installed companions, not bundled copies; the scoped interview fallback in
   `references/idea-interview.md` keeps intake usable when sharing without them.
-- Python 3.10+; `requirements.txt` lists the local helpers' Python dependency.
+- Python 3.10+; `requirements.txt` includes Pillow and python-pptx for local semantic editing. DOCX output checks require python-docx. Run preflight with the same interpreter used for production.
 - Prefer the Codex bundled artifact Python returned by `load_workspace_dependencies`.
   DOCX/PPT authoring libraries belong to the selected companion runtime. Optional
   integration-test dependencies are in `tests/requirements.txt`.

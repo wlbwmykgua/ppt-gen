@@ -23,7 +23,7 @@ Final QA validates the deliverable(s) built at the current phase together with a
 | `report-docx` | report DOCX; source manifest; claim ledger with report-bound evidence; project state/fresh verify; `--report-render-evidence` |
 | `outline` | outline artifact; slide-copy ledger; source manifest; claim ledger |
 | `style-options` | style-options ledger; 2–3 hashed exact-16:9 candidates; selection when advancing |
-| `template-overview` | selected visual system; six exact-16:9 layouts; deterministic composer evidence; overview |
+| `template-overview` | visual system, bound plan (except legacy), one exact-16:9 specimen per role, deterministic composer evidence, overview |
 | `slide-images` | slide images; slide manifest; slide-copy ledger; page-level text/visual evidence |
 | `image-pptx` | image PPTX; slide manifest/source images; slide-copy ledger; package/order; `--image-pptx-render-evidence` |
 | `editable-pptx` | editable PPTX; slide-copy ledger; slide manifest/source images; editable handoff; guarded offline-preparation execution record; every page and final companion validation; rendered comparisons |
@@ -41,7 +41,7 @@ Omitting any applicable bundle member for the deliverable(s) under review is a h
 | `report` | valid nonempty DOCX; XML/relationships/media valid; no unresolved placeholders; headings/sources | render and inspect every page, tables, fonts, overflow, blanks | malformed/empty file, unsupported critical claim, visible defect |
 | `outline` | contiguous pages; slide ledger schema; source mapping; one judgment/page | coherent story and suitable visual logic | unsupported conclusion or chart without real data |
 | `style-options` | 2–3 fully decoded exact-16:9 files; hashes/prompts/parameters/scores; selection when advancing | same comparison content, readable Chinese, contrast, extensibility | wrong ratio, false critical copy, unusable contrast, no selected style at gate |
-| `template` | visual-system schema; six exact-16:9 source layouts; deterministic 3×2 overview | all page types coherent and useful | missing layout, non-16:9 source, internal geometry guessed by one generated board |
+| `template` | map covers every page in order; one exact-16:9 specimen per role; adaptive overview if requested | test the densest page and a quiet page, check focus, useful empty space, hierarchy, contrast and copy | stale plan, missing role, copied placeholder, lost evidence, non-16:9 source or AI-guessed grid |
 | `image-deck` | natural contiguous order; full decode; slide manifest/hash/dimensions; image PPTX package/order/media when requested | contact sheet plus every page full-size | missing page, corrupt image, wrong ratio/fact/order, clipping/unreadability |
 | `editable-deck` | valid nonempty PPTX; true slide order; package rels/media; exact ratio/count; ledger text; every page companion validation | render beside source; layers, coordinates, fonts, z-order, selectable objects | full-slide source bitmap with token overlays, hidden/empty editability, missing objects/media, text/shape overflow |
 | `deck-revision` | distinct original/revised paths and hashes; revision-checkpoints schema; every requested page/object checkpoint passed; package/order/media/notes valid | render every changed page and whole-deck contact sheet; inspect unchanged critical content | original overwritten; missing/failed/unbound checkpoint; requested change absent; unrelated critical content changed |
@@ -60,13 +60,17 @@ Omitting any applicable bundle member for the deliverable(s) under review is a h
 - A source-slide image covering about the whole canvas fails even if accompanied by empty, tiny, transparent, off-canvas, or unrelated objects. A second picture is not proof of editability.
 - Complex photos/textures may be raster assets; an explicitly approved full-bleed photo is not the source-slide screenshot and must be declared in `slide-manifest.json`.
 - Rendered source/editable pairs are inspected for visual fidelity in addition to structure.
+- For illustrated modules verify meaningful names and grouping; separately save, reopen and render a text change and a group move on QA copies per [semantic-objects.md](semantic-objects.md). Identify stationary art, sampled pages and untested viewers honestly. Never count template prompts, object counts or pixel scores as proof of editability.
 
 ## Speaking-time checks
 
 The `speech_timing.py` helper estimates CJK characters, other-language words, spoken
 transitions, sentence pauses, and explicit `pause_seconds`. Goal/cue/source-caution
 metadata is not counted as speech. Page/total duration labels must still reconcile.
-A user-requested total in state must match the planned total within 10% by default.
+With a time target, planned and estimated totals plus reserve must each fit the
+requested time within 10% by default; strict is an upper limit with no overrun.
+Per-page demo_seconds are counted once in both page targets and estimates.
+See workflow-options.md for speaker distribution, transitions and reserves.
 A page whose script estimate is above twice or below half its target fails as
 implausible; intermediate drift above 35% is a rehearsal/pacing warning. These are
 workflow heuristics, not a claim of measured performance. Do not manipulate rate or

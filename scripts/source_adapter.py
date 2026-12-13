@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 from xml.etree import ElementTree as ET
+from slide_roles import classify, title_for, P
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
@@ -257,14 +258,15 @@ def inspect_pptx(archive: zipfile.ZipFile) -> dict[str, Any]:
     slides: list[dict[str, Any]] = []
     image_only_count = 0
     notes_count = 0
+    size = ET.fromstring(archive.read("ppt/presentation.xml")).find(P+"sldSz")
+    width, height = (int(size.get("cx")),int(size.get("cy"))) if size is not None else (12192000,6858000)
     for index, slide_path in enumerate(slide_paths, start=1):
         raw = archive.read(slide_path)
         root = ET.fromstring(raw)
-        tags = [local_name(node.tag) for node in root.iter()]
-        texts = xml_text(raw)
-        picture_count = tags.count("pic")
-        editable_count = tags.count("sp") + tags.count("graphicFrame") + tags.count("cxnSp")
-        image_only = picture_count == 1 and editable_count == 0
+        kind, stats, texts = classify(root, width, height)
+        title, title_id = title_for(root, texts, height)
+        picture_count, editable_count = stats["pictures"], stats["native"]
+        image_only = kind == "image"
         if image_only:
             image_only_count += 1
         notes = notes_for_slide(archive, slide_path)
@@ -274,7 +276,10 @@ def inspect_pptx(archive: zipfile.ZipFile) -> dict[str, Any]:
             {
                 "page_number": index,
                 "source_part": slide_path,
-                "title": texts[0] if texts else "",
+                "title": title,
+                "title_shape_id": title_id,
+                "page_kind": kind,
+                "image_coverage": round(stats["coverage"],4),
                 "visible_text": texts,
                 "notes": notes,
                 "picture_count": picture_count,
@@ -285,6 +290,7 @@ def inspect_pptx(archive: zipfile.ZipFile) -> dict[str, Any]:
     wholly_image_only = bool(slides) and image_only_count == len(slides)
     return {
         "kind": "pptx-image-only" if wholly_image_only else "pptx-editable",
+        "page_kinds": [s["page_kind"] for s in slides],
         "slide_count": len(slides),
         "image_only_slide_count": image_only_count,
         "notes_slide_count": notes_count,
@@ -392,6 +398,18 @@ def inspect_file(path: Path) -> dict[str, Any]:
             return {"kind": "corrupt", "inspection_error": f"Image inspection failed: {exc}"}
     if path.suffix.casefold() in {".md", ".markdown", ".mdown", ".txt"}:
         return inspect_markdown(path)
+    if path.suffix.casefold() == ".json":
+        try:
+            outline = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return {"kind":"corrupt", "inspection_error":f"Unreadable JSON: {exc}"}
+        slides = outline.get("slides") if isinstance(outline, dict) else None
+        if isinstance(slides, list) and slides and all(
+            isinstance(s,dict) and isinstance(s.get("title"),str) and s["title"].strip()
+            and s.get("page",i)==i for i,s in enumerate(slides,1)
+        ):
+            return {"kind":"json-outline", "page_count":len(slides),
+                    "headings":[{"level":1,"text":s["title"]} for s in slides]}
     try:
         sample = path.read_text(encoding="utf-8")
         if re.search(r"(?m)^#{1,6}\s+\S", sample) or re.search(r"(?m)^[-*+]\s+\S", sample):
@@ -429,7 +447,7 @@ def inspect_directory(path: Path) -> dict[str, Any]:
 
 def semantic_role(role: str, kind: str) -> str:
     normalized = role.casefold()
-    if any(token in normalized for token in ("outline", "大纲")):
+    if kind == "json-outline" or any(token in normalized for token in ("outline", "大纲")):
         return "outline"
     if any(token in normalized for token in ("template", "brand", "style", "模板", "品牌", "风格")):
         return "template"
@@ -455,6 +473,7 @@ def media_type(kind: str) -> str:
         "pptx-image-only": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "pdf": "application/pdf",
         "markdown": "text/markdown",
+        "json-outline": "application/json",
         "image": "image/*",
         "images": "application/x-image-sequence",
     }.get(kind, "application/octet-stream")
@@ -555,6 +574,10 @@ def recommend_route(records: list[dict[str, Any]], goal: str) -> dict[str, Any]:
     if goal == "speaker-notes":
         return {"entry_phase": "speaker-notes", "confidence": "high", "reason": "The requested goal is speaker notes."}
     if goal == "editable-deck":
+        if "pptx-editable" in kinds:
+            raster = any(k in ("image","mixed") for r in existing for k in r.get("page_kinds", []))
+            return {"entry_phase": "editable-deck" if raster else "deck-revision", "confidence": "medium",
+                    "reason": "Inspect per-page native layers; preserve them. Rebuild only confirmed raster content."}
         if kinds & {"images", "image", "pptx-image-only"} or any(
             record.get("kind") == "pdf" and record.get("text_characters", 0) < 100 for record in existing
         ):
@@ -623,7 +646,7 @@ def primary_source_id(records: list[dict[str, Any]]) -> str | None:
 
 
 def seed_slides(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    for record in records:
+    for record in sorted(records, key=authority_rank):
         slides = record.get("_slides")
         if slides:
             return [
@@ -633,15 +656,17 @@ def seed_slides(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "id": f"slide-{slide['page_number']:03d}",
                     "title": slide.get("title", ""),
                     "purpose": "",
-                    "body_copy": slide.get("visible_text", [])[1:],
+                    "body_copy": [s for s in slide.get("visible_text", []) if s != slide.get("title")],
+                    "page_kind": slide.get("page_kind"),
+                    "title_shape_id": slide.get("title_shape_id"),
                     "critical_fields": [],
-                    "visual_type": "faithful reconstruction" if record["kind"] == "pptx-image-only" else "preserve existing slide",
+                    "visual_type": "faithful reconstruction" if slide.get("image_only") else "preserve existing slide",
                     "data": None,
                     "source_ids": [f"src-{record['_input_index'] + 1:03d}"],
                     "footer": "",
                     "chart_or_table_data": [],
                     "source_footer": "",
-                    "visual_intent": "faithful reconstruction" if record["kind"] == "pptx-image-only" else "preserve existing slide",
+                    "visual_intent": "faithful reconstruction" if slide.get("image_only") else "preserve existing slide",
                     "speaker_takeaway": "",
                     "claim_ids": [],
                     "claim_not_applicable_reason": "Draft adapter seed; classify and map claims before final QA.",
@@ -736,14 +761,19 @@ def seed_slides(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def seed_notes(records: list[dict[str, Any]], slides: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    note_map: dict[int, str] = {}
+    note_map: dict[tuple[str,int], str] = {}
     for record in records:
         for slide in record.get("_slides", []):
             if slide.get("notes"):
-                note_map[slide["page_number"]] = slide["notes"]
+                note_map[(record["path"],slide["page_number"])] = slide["notes"]
     seeded = []
     for slide in slides:
-        script = note_map.get(slide["page_number"], "")
+        script = note_map.get((slide.get("source_path"),slide["page_number"]), "")
+        # Generated picture descriptions are not a usable talk track. Preserve
+        # them in the source; never import one as narration for a different deck.
+        description = re.fullmatch(r"第\s*\d+\s*页展示用户提供的第\s*\d+\s*张图片[。.]?",script.strip())
+        if description:
+            script = ""
         target_seconds = parse_target_seconds(script)
         seeded.append(
             {

@@ -87,6 +87,8 @@ For final-delivery QA, `source-manifest.json` and `claim-ledger.json` are first-
 }
 ```
 
+For [outline revisions](workflow-options.md), store the per-project `outline_mode` and, for a single paginated source, the original page count and page mapping. Keep `source_pages`, `addition_reason`, `appendix`, internal layout and talking points outside display copy. Always include `footer` (empty string when absent). Optional `prompt_role` is `cover`, `content`, `appendix`, `closing` or `slide` (default: unspecified). Keep derivations external to the bound ledger: layout plan v2 removes the verbose v1 `pages[].prompt`; use [short prompts](visual-system.md) from the current page. Never use an embedded stale `image_prompt` as source text.
+
 Every slide records an explicit `claim_ids` array. Claims and
 `claims[].used_on_slides` must agree in both directions. A cover, section, or
 other genuinely non-claim page may use an empty array only with a nonempty
@@ -105,6 +107,8 @@ local Apple Vision OCR verifier on the current image and reconciles its output
 to the title, body, footer, and critical fields. If the offline verifier is
 unavailable or does not see the authoritative copy, delivery fails closed.
 Merely repeating words inside the manifest or review JSON is not evidence.
+
+New outline-led work: annotate each slide with `layout: {id, focus, reason, composition, whitespace?}` per [visual-system.md](visual-system.md). The role ID is shared by pages with the same reading structure, not the unique slide ID. Compile the complete reviewed ledger with `layout_plan.py`. Add its output object verbatim as `layout_plan` in style-options and visual-system, set each preview's `prompt_sha256` to its saved UTF-8 file hash, and use the plan's `comparison_content_id` and ordered `layouts`. Recompile if the bound outline changes and reconsider only affected design decisions. A standalone style experiment may bind a reviewed structural outline instead of a production ledger; rebind to the final ledger and recheck copy before proceeding to production. The examples below show the historical no-plan format, accepted for fixed/classic packages.
 
 `style-options.json` makes the style gate resumable:
 
@@ -241,6 +245,11 @@ and pass it to final QA with `--offline-preparation`; it must not be handwritten
 The original and revised paths must be distinct existing PPTX files with current hashes. Every requested page/object change needs exactly one checkpoint with a unique `(page, object_id)`, `change_type`, explicit `claim_ids` (or a nonempty `claim_not_applicable_reason`), a machine-checkable `expected_after`/`new_value`, and hash-bound `passed` evidence. Revision claim IDs must resolve to the claim ledger, reciprocally record that page in `used_on_slides`, and expose wording found in the revised native page via `slide_evidence` or the claim statement. `change_type: text` also requires `expected_before`/`old_value`; `object_id` binds an actual stable OOXML text shape (`shape-<cNvPr id>`, `id:<id>`, `name:<name>`, or the `title` alias), and before/after text is checked on that object rather than anywhere on the page. The `title` aliases imply `title_changed`; otherwise set `title_changed: true` explicitly. Set `notes_changed: true` on a checkpoint before changing native speaker notes. For `visual`, `geometry`, or `media`, record the expected result as a description and add `before_slide_fingerprint` and `after_slide_fingerprint` from the validator's semantic slide inventory; a `media` checkpoint must also change the actual embedded-picture fingerprint inventory. Several objects on one page are valid. Skipped, pending, duplicate page/object pairs, self-attestation, or unbound checkpoints fail. `unchanged_checks` must cover critical content outside the requested edit scope, and the validator compares semantic slide fingerprints to catch unrequested geometry, style, relationship, and media changes even when native text is unchanged. Masters/layouts/themes may change only with `allow_global_changes: true` plus hash-bound `global_change_evidence`. Final non-structural QA supplies the original deck, revised deck, and `revision-checkpoints.json` together; validating only the revised package is insufficient.
 
 ## Speaker notes and QA
+
+For structured time limits, speakers, demos, transitions, reserve and cut cues apply
+[workflow-options.md](workflow-options.md). For editable modules, native chart data,
+picture bullets and table:<shape-id>/r<row>/c<column> text checkpoints see
+[semantic-objects.md](semantic-objects.md).
 
 `speaker-notes.json` is the notes authority and may be rendered to DOCX or embedded PPT notes:
 

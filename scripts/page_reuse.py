@@ -8,10 +8,23 @@ import json
 from pathlib import Path
 
 from local_runtime import sha256
+import layout_plan
 
 
 def copy_hash(page: dict) -> str:
     return hashlib.sha256(json.dumps(page, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+NON_RENDERED = {"page", "page_number", "speaker_takeaway", "speaker", "speaker_notes",
+                "transition", "cue", "target_seconds", "source_ids", "claim_ids",
+                "claim_not_applicable_reason", "purpose", "source_path", "source_role",
+                "rubric_ids", "evidence", "question", "cut", "demo_fallback", "pause_seconds",
+                "demo_seconds", "script", "delivery_cue", "source_pages", "addition_reason"}
+
+
+def visual_hash(page):
+    # Unknown fields are visual by default. Visible source footers and data stay bound.
+    return copy_hash({k:v for k,v in page.items() if k not in NON_RENDERED})
 
 
 def validate_pages(pages: list) -> None:
@@ -24,6 +37,31 @@ def validate_pages(pages: list) -> None:
         ids.append(page["id"])
     if len(set(ids)) != len(ids):
         raise ValueError("slide ids must be unique")
+
+
+def design_token(visual, ledger):
+    """Plan provenance changes on local edits; only actual global tokens invalidate every raster."""
+    try:
+        data = json.loads(visual.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeError):
+        return sha256(visual)
+    if not isinstance(data, dict) or "layout_plan" not in data:
+        return sha256(visual)
+    layout_plan.layout_ids(data)
+    bound = data["layout_plan"]
+    if json.loads(Path(bound["outline"]["path"]).read_text(encoding="utf-8")) != ledger:
+        raise ValueError("reuse requires the current layout-bound ledger")
+    tokens = {k:v for k,v in data.items() if k not in ("layout_plan", "layouts")}
+    if tokens.get("source_style_options"):
+        style = Path(tokens["source_style_options"])
+        if sha256(style) != tokens.get("source_style_options_sha256"):
+            raise ValueError("changed style ledger")
+        options = json.loads(style.read_text(encoding="utf-8"))
+        if options.get("layout_plan") != bound or options.get("selected_id") != tokens.get("selected_id"):
+            raise ValueError("style choice or layout plan mismatch")
+        # Rebinding otherwise unchanged candidates must not invalidate unrelated pages.
+        tokens["source_style_options_sha256"] = copy_hash({k:v for k,v in options.items() if k!="layout_plan"})
+    return copy_hash({"tokens":tokens, "whitespace":bound["whitespace"]})
 
 
 def make_index(ledger: dict, visual: Path, manifest: dict, qa: Path) -> dict:
@@ -42,8 +80,10 @@ def make_index(ledger: dict, visual: Path, manifest: dict, qa: Path) -> dict:
         if not path.is_file() or sha256(path) != image.get("sha256"):
             raise ValueError("approved page image is missing or changed")
         pages.append({"page": copy["page"], "id": copy["id"], "copy_sha256": copy_hash(copy),
+                      "render_sha256": visual_hash(copy),
                       "image": {"path": str(path), "sha256": sha256(path)}})
     return {"schema_version": 1, "visual_sha256": sha256(visual),
+            "design_sha256": design_token(visual, ledger),
             "qa": {"path": str(qa.resolve()), "sha256": sha256(qa)}, "pages": pages}
 
 
@@ -58,7 +98,8 @@ def plan(ledger: dict, visual: Path, index: dict) -> dict:
     qa = index.get("qa", {})
     qa_path = Path(qa.get("path", ""))
     prior_qa_intact = qa_path.is_file() and sha256(qa_path) == qa.get("sha256")
-    visual_unchanged = sha256(visual) == index.get("visual_sha256")
+    visual_unchanged = (design_token(visual, ledger) == index["design_sha256"]
+                        if "design_sha256" in index else sha256(visual) == index.get("visual_sha256"))
     output = []
     for page in ledger["slides"]:
         old = previous.get(page["id"], {})
@@ -69,14 +110,22 @@ def plan(ledger: dict, visual: Path, index: dict) -> dict:
             reasons.append("prior QA missing/changed")
         if not visual_unchanged:
             reasons.append("visual system changed")
-        if old.get("copy_sha256") != copy_hash(page):
-            reasons.append("page copy/identity changed")
+        changed = old.get("copy_sha256") != copy_hash(page)
+        moved = bool(old) and page["page"] != old["page"]
+        if changed and old.get("render_sha256") != visual_hash(page):
+            reasons.append("new page or visible payload changed")
+        if moved and page.get("numbering") == "baked":
+            reasons.append("visible number embedded in raster")
         if not image_path.is_file() or sha256(image_path) != image.get("sha256"):
             reasons.append("approved image missing/changed")
         output.append({"page": page["page"], "id": page["id"],
+                       "previous_page": old.get("page"), "recheck_notes": changed or moved,
+                       "check_page_number": moved, "refresh_overlay": moved and page.get("numbering") == "overlay",
                        "action": "regenerate" if reasons else "reuse-candidate",
                        "reasons": reasons, "image": image if not reasons else None})
     return {"schema_version": 1, "requires_current_final_qa": True, "pages": output,
+            "impact": {key:sum(p["action"]==key for p in output) for key in ("regenerate","reuse-candidate")},
+            "check_numbering": [p["page"] for p in output if p["check_page_number"]],
             "removed_ids": sorted(set(previous) - {page["id"] for page in ledger["slides"]})}
 
 

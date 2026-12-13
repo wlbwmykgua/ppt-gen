@@ -6,7 +6,7 @@
 
 如果只是开发，可克隆到任意目录，并让 Codex 读取该目录中的 `SKILL.md`。不要把私人项目材料放进 Skill 仓库。
 
-已有安装需要更新时，先在 Skill 目录运行 `git status --short`。确认工作区干净后再运行 `git pull --ff-only`；本地有修改时先保存并比较，不能强制覆盖。
+已有安装需要更新时，先在 Skill 目录运行 `git status --short`。确认工作区干净后再运行 `git pull --ff-only`；本地有修改时先保存并比较，不能强制覆盖。拉取后用安装时的 Python 环境更新依赖，例如 `.venv/bin/python -m pip install -r requirements.txt`，再开一个 Codex 对话。
 
 ## Python 与配套工具
 
@@ -17,6 +17,7 @@
 | 工具 | 用途 | 是否必需 |
 | --- | --- | --- |
 | Python + Pillow | 图片读取、结构校验、状态和来源管理 | 执行对应辅助脚本时需要 |
+| python-pptx | 图文分组、对象关系修订与副本实改检查 | 由 `requirements.txt` 安装 |
 | LibreOffice (`soffice`) | DOCX / PPTX 转 PDF 并渲染验收 | 需要相应交付验收时 |
 | Poppler (`pdftoppm`) | PDF 页面转图 | 需要相应渲染验收时 |
 | Swift + Apple Vision | 本地文字识别 | 图片页验收与可编辑重建路线 |
