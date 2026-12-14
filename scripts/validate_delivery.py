@@ -2681,6 +2681,57 @@ def validate_visual_generation_provenance(
         add(result, "errors", f"{label} generation_provenance.uploaded must be false")
 
 
+def check_preview_board(plan, candidate, image_path, prompt_path):
+    """Check declared thumbnail frames against the board; semantics still need visual review."""
+    spec = plan["preview"]
+    tiles = candidate.get("preview_tiles")
+    if (not isinstance(tiles, list) or not all(isinstance(t, dict) for t in tiles)
+            or [t.get("id") for t in tiles] != spec["page_ids"]):
+        raise ValueError("expected one preview tile per planned page, in order")
+    actual = prompt_path.read_text(encoding="utf-8").splitlines()
+    legacy = (plan["schema_version"] == 3 and bool(actual) and
+              actual[0].endswith(slide_prompts.board_instructions(spec, legacy=True)))
+    deck = json.loads(Path(plan["outline"]["path"]).read_bytes())
+    if (not actual or "PPT模板总览图" not in actual[0] or
+            not actual[0].endswith(slide_prompts.board_instructions(spec, legacy=legacy)) or
+            actual[1:] != slide_prompts.board_lines(deck, spec, legacy=legacy)):
+        raise ValueError("board prompt does not match the planned grid and approved outline")
+    cols, rows = spec["columns"], spec["rows"]
+    pixels = set()
+    with Image.open(image_path) as board:
+        board = ImageOps.exif_transpose(board)
+        # In a single row of three 16:9 slides even a borderless grid can only be 1/3 canvas high.
+        min_height = board.height * min(.45 / rows, .75 / cols)
+        for i, tile in enumerate(tiles):
+            box = tile.get("box")
+            if not isinstance(box, list) or len(box) != 4 or any(type(v) != int for v in box):
+                raise ValueError("preview tile requires pixel box [x, y, width, height]")
+            x, y, w, h = box
+            if (min(x, y) < 0 or w * 9 != h * 16 or w * cols < board.width * .55 or
+                    h < min_height or x + w > board.width or y + h > board.height):
+                raise ValueError("preview tiles must be visible, in bounds and exact 16:9")
+            if i % cols:
+                px, py, pw, ph = tiles[i-1]["box"]
+                if x < px + pw or abs(y - py) > min(ph, h) * .1:
+                    raise ValueError("preview tiles must follow a non-overlapping grid across each row")
+            if i >= cols and y < max(t["box"][1]+t["box"][3] for t in tiles[:i//cols*cols]):
+                raise ValueError("preview tile rows overlap or are out of order")
+            frame = board.crop((x, y, x+w, y+h))
+            if not legacy:
+                source = tile.get("path")
+                if not isinstance(source, str) or not Path(source).is_absolute() or not Path(source).is_file():
+                    raise ValueError(f"missing standalone preview tile: {tile['id']}")
+                path = Path(source)
+                if tile.get("sha256") != sha256_file(path):
+                    raise ValueError(f"preview tile hash mismatch: {tile['id']}")
+                if decode_image_path(path)[:3] != _decoded_image(frame)[:3]:
+                    raise ValueError(f"preview tile size or pixels differ from board: {tile['id']}")
+            thumb = frame.convert("RGB").resize((96, 54))
+            if max(hi-lo for lo, hi in thumb.getextrema()) < 8 or thumb.tobytes() in pixels:
+                raise ValueError("blank or repeated thumbnail on the preview board")
+            pixels.add(thumb.tobytes())
+
+
 def validate_style_options(
     path: Path,
     result: dict[str, Any],
@@ -2698,11 +2749,15 @@ def validate_style_options(
     comparison_id = data.get("comparison_content_id")
     if not isinstance(comparison_id, str) or not comparison_id.strip():
         add(result, "errors", "style-options requires comparison_content_id")
+    board_plan = None
     if "layout_plan" in data:
         try:
             layout_plan.check(data["layout_plan"], ledger)
             if data["layout_plan"]["comparison_content_id"] != comparison_id:
                 raise ValueError("preview is not the planned comparison page")
+            if (data["layout_plan"].get("preview") or {}).get("format") == "board":
+                board_plan = data["layout_plan"]
+                result["metrics"]["style_board_pages"] = board_plan["preview"]["page_ids"]
         except (KeyError, TypeError, ValueError, OSError) as exc:
             add(result, "errors", f"style-options layout plan: {exc}")
     candidates = data.get("candidates")
@@ -2765,6 +2820,11 @@ def validate_style_options(
             add(result, "errors", f"style-options candidate {candidate_id} prompt_file is missing")
         elif "layout_plan" in data and candidate.get("prompt_sha256") != sha256_file(Path(prompt_value)):
             add(result, "errors", f"style-options candidate {candidate_id} prompt changed or not bound")
+        elif board_plan:
+            try:
+                check_preview_board(board_plan, candidate, image_path, Path(prompt_value))
+            except (KeyError, ValueError, OSError, TypeError) as exc:
+                add(result, "errors", f"style-options candidate {candidate_id} board: {exc}")
         valid_ids.add(candidate_id)
     if len(set(image_hashes)) != len(image_hashes):
         add(result, "errors", "style-options candidates are not visually distinct files (duplicate SHA-256)")
@@ -4278,6 +4338,7 @@ def enforce_final_contract(args: argparse.Namespace, result: dict[str, Any]) -> 
             args.original_pptx,
             args.revised_pptx,
             args.revision_checkpoints,
+            args.classroom_pack,
         )
     )
     if not delivery_requested:
@@ -4385,6 +4446,9 @@ or bound standalone JSON whose pages and final_validation reference hashed passe
     )
     parser.add_argument("--slide-images", type=Path, help="Directory containing ordered PNG/JPEG slide images")
     parser.add_argument("--image-pptx", type=Path, help="Image-based PPTX to validate")
+    parser.add_argument("--classroom-pack", type=Path, help="Versioned classroom_pack.py output directory")
+    parser.add_argument("--classroom-source", type=Path, help="Saved final PPTX used to build this classroom bundle")
+    parser.add_argument("--classroom-font", action="append", type=Path, default=[], help="Additional TTF authorized during export")
     parser.add_argument("--editable-pptx", type=Path, help="Object-level editable PPTX to validate")
     parser.add_argument("--report", type=Path, help="Report DOCX")
     parser.add_argument("--report-render-evidence", type=Path, help="Hash-bound ppt-gen.render-evidence JSON for ordered report page renders")
@@ -4481,6 +4545,8 @@ def sha256_directory(path: Path) -> str:
 
 def collect_artifacts(args: argparse.Namespace, result: dict[str, Any]) -> list[dict[str, Any]]:
     roles = (
+        ("classroom-pack", args.classroom_pack),
+        ("classroom-source", args.classroom_source),
         ("slide-images", args.slide_images),
         ("image-pptx", args.image_pptx),
         ("editable-pptx", args.editable_pptx),
@@ -4529,6 +4595,7 @@ def collect_artifacts(args: argparse.Namespace, result: dict[str, Any]) -> list[
 
 def build_gates(args: argparse.Namespace, result: dict[str, Any]) -> list[dict[str, Any]]:
     configured = [
+        ("classroom-pack", bool(args.classroom_pack)),
         ("images", bool(args.slide_images or args.slide_manifest)),
         ("pptx.image", bool(args.image_pptx)),
         ("pptx.editable", bool(args.editable_pptx or args.editable_validation)),
@@ -4564,6 +4631,8 @@ def main() -> None:
     args = build_parser().parse_args()
     configure_cache(args.cache_dir)
     artifacts = (
+        args.classroom_pack,
+        args.classroom_source,
         args.slide_images,
         args.image_pptx,
         args.editable_pptx,
@@ -4630,6 +4699,24 @@ def main() -> None:
         if args.project_state
         else None
     )
+
+    if args.classroom_pack or args.classroom_source or args.classroom_font:
+        if not args.classroom_pack or not args.classroom_source:
+            add(result, "errors", "classroom QA requires --classroom-pack and --classroom-source")
+        else:
+            try:
+                import classroom_pack
+                source = args.classroom_source.expanduser().resolve()
+                if state_data is not None:
+                    classroom_pack.require_authority(state_data, source)
+                audit = classroom_pack.verify(source, args.classroom_pack.expanduser().resolve(),
+                                              [f.expanduser().resolve() for f in args.classroom_font])
+                counts["classroom-pack"] = audit["page_count"]
+                result["metrics"]["classroom"] = audit
+                for warning in audit["warnings"]:
+                    add(result, "warnings", f"classroom: {warning}")
+            except Exception as exc:
+                add(result, "errors", f"classroom verification failed: {exc}")
 
     _, slide_copy = load_ledger(args.slide_copy_ledger, "slide-copy ledger", result)
     slide_manifest_data, slide_manifest = load_ledger(args.slide_manifest, "slide manifest", result)
@@ -4962,6 +5049,21 @@ def main() -> None:
     finalize_status(result)
     result["artifacts"] = collect_artifacts(args, result)
     validate_state_artifact_linkage(state_data, result["artifacts"], result)
+    if not args.structural_only and not result["errors"]:
+        final_deck = args.ppt_notes_pptx or args.revised_pptx or args.editable_pptx
+        if args.classroom_pack:
+            final_deck = args.classroom_pack.expanduser() / classroom_pack.FILES["editable"]
+        if final_deck:
+            from portable_fonts import delivery_notice
+            try:
+                notice = delivery_notice(final_deck.expanduser(), classroom=bool(args.classroom_pack))
+            except (ValueError, OSError, KeyError, RuntimeError, zipfile.BadZipFile):
+                notice = {"level": "warning", "items": [],
+                          "message": "字体兼容性提醒：未能核实定稿的字体嵌入状态，请在目标设备试播。"}
+            if notice:
+                result["font_reminder"] = notice
+                if notice["level"] == "warning":
+                    add(result, "warnings", notice["message"])
     result["authorities"] = {
         artifact["role"]: {"path": artifact["path"], "sha256": artifact["sha256"]}
         for artifact in result["artifacts"]

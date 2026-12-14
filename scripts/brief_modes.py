@@ -79,6 +79,15 @@ def source_map(data, pages, mode):
 
 def plan(data, defaults=None):
     mode = outline_mode(data)
+    run_mode = data.get("run_mode", "guided")
+    pauses = data.get("pause_after", [])
+    if run_mode not in ("guided","stepwise","continuous") or not isinstance(pauses, list):
+        raise ValueError("use a valid run_mode and an array of pause_after stages")
+    if run_mode == "continuous" and pauses:
+        raise ValueError("explicit review stops require guided or stepwise mode")
+    brief = data.get("brief_status","interviewing")
+    if brief not in ("interviewing","awaiting_confirmation","confirmed","delegated"):
+        raise ValueError("invalid brief_status")
     scene = data.get("scene") or next(k for k,(rx,_) in SCENES.items() if re.search(rx,data.get("brief",""),re.I))
     choices = {"quality":DEFAULT_QUALITY, "density":"rich" if scene in ("course","analysis") else "standard",
                "fidelity":"faithful", "teacher_review":"on" if scene=="course" else "off", "whitespace":"balanced",
@@ -96,30 +105,39 @@ def plan(data, defaults=None):
         count = data["preview_count"]
         if type(count) != int or count not in (2,3):
             raise ValueError("choose two or three previews")
-    if data.get("stop_after") == "style-options":
+    if "style-options" in pauses and data.get("request_previews") is False:
+        raise ValueError("cannot skip previews and stop for a style choice")
+    if data.get("stop_after") == "style-options" or "style-options" in pauses:
         count = count or 2
     specimens = data.get("request_overview") or (not skip and quality=="premium")
     if data.get("stop_after") == "style-options":
         specimens = False
     if data.get("stop_after") in ("brief", "report", "outline", "slide-prompts"):
         count, specimens = 0, False
+        if "style-options" in pauses:
+            raise ValueError("style review comes after the requested endpoint")
     pages = data.get("slides",[])
     ids = [s["id"] for s in pages]
     if len(ids)!=len(set(ids)):
         raise ValueError("duplicate slide id")
-    hardest = max(pages, key=lambda s: (bool(s.get("data") or s.get("table") or s.get("chart_or_table_data")),
+    preferred = data.get("preview_ids")
+    pool = [s for s in pages if s["id"] in preferred] if isinstance(preferred, list) else pages
+    hardest = max(pool or pages, key=lambda s: (not s.get("appendix"),
+                  bool(s.get("data") or s.get("table") or s.get("chart_or_table_data")),
                   len(s.get("modules",[])), len(str(s.get("body_copy","")))), default={})
-    sample = data.get("sample_id", hardest.get("id")) if count else None
+    sample = (data.get("sample_id") or hardest.get("id")) if count else None
     if sample is not None and sample not in ids:
         raise ValueError("preview id not in outline")
-    roles = []
+    roles, preview = [], None
     status = "awaiting-outline" if not pages else "needs-layout-review"
     if data.get("legacy_six"):
         roles, status = list(LEGACY), "legacy-six"
     elif skip and not (data.get("request_overview") or count):
         status = "preserve-design"
     elif pages and any("layout" in page for page in pages):
-        roles = compile_pages(pages,choices["whitespace"],sample)["layouts"]
+        compiled = compile_pages(pages, choices["whitespace"], sample,
+                                 data.get("preview_format", "board"), preferred)
+        roles, preview = compiled["layouts"], compiled["preview"]
         status = "planned"
     layouts = len(roles) if specimens else 0
     rubric = data.get("rubric",[])
@@ -127,8 +145,12 @@ def plan(data, defaults=None):
         raise ValueError("rubric must list real criterion IDs")
     coverage = {k:[s["id"] for s in pages if k in s.get("rubric_ids",[])] for k in rubric}
     result = {**choices, "scene":scene, "outline_mode":mode,
+              "run_mode":run_mode, "pause_after":pauses, "brief_status":brief,
+              "awaiting_brief":brief not in ("confirmed", "delegated"),
+              "style_decision":("none" if not count else "preview-only" if data.get("stop_after") == "style-options"
+                                else "automatic" if run_mode == "continuous" else "ask-user"),
               "story":data.get("story") or ("保留原页序和原文" if mode == "preserve" else SCENES[scene][1]),
-              "previews":count,"layouts":layouts,
+              "previews":count,"preview":preview,"layouts":layouts,
               "layout_status":status, "layout_ids":roles,
               "sample":sample, "coverage":coverage,
               "uncovered":[k for k,v in coverage.items() if not v],

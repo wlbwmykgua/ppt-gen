@@ -6,7 +6,9 @@ software or changes account configuration automatically.
 
 ## Runtime and distribution
 
-Send the whole `ppt-gen` directory, including `scripts/`, `references/`, and `tests/`.
+Send the whole `ppt-gen` directory, including `scripts/`, `references/`, `tests/` and
+`assets/` (including all licenses and indexes). The [font kit](typography.md)
+uses Pillow offline; it does not install or register fonts on the receiving computer.
 Do not bundle personal projects, caches, credentials, or proprietary companion skills.
 The recipient needs the companion skills applicable to their selected stages; resolve
 them in that environment rather than copying absolute paths from this Mac.

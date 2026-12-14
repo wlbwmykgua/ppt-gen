@@ -8,7 +8,7 @@ Read [idea-interview.md](idea-interview.md) for the default `grill-me` → `gril
 2. **场景与目标**：给谁看、用在哪里、希望观众理解或采取什么行动；据此再讨论论点、深度、结构和必要的时长/页数。
 3. **内容、视觉与隐私**：必须出现/避免什么；证据与反方观点；主文件、品牌、模板、来源/截止日；允许标准云端图片生成，还是素材必须留在本机？
 
-These are decision areas, not three mandatory questions. Ask the currently independent questions in rounds, each with a recommendation; wait for answers before dependent follow-ups. Never re-ask supplied information. End with a concise agreed plan and wait for confirmation before production. Honor explicit delegation such as “全套自动完成，其他你定”; record assumptions and proceed without nonessential questions.
+Use the short first round in [idea-interview.md](idea-interview.md). For a new deck, resolve **both** the requested output and intermediate reviews before production. Do not infer automation from “做一版” or treat a recommendation as a user choice. Honor explicit delegation within scope.
 
 Before confirmation, local input inspection and saving interview state are allowed. Targeted fact checks needed to frame a question follow the settled privacy policy; substantive report research/writing, style previews, rendering smoke artifacts, and deck generation wait for the production gate.
 
@@ -90,7 +90,7 @@ The preflight JSON must record app/CLI/font availability, OCR and image-backend 
 - Story grammar: comparison + data + charts only when reliable data supports them; otherwise timeline, matrix, flow, or qualitative framework.
 - Source policy: `faithful` for supplied substantive material; `verify-update` for a bare topic requiring research.
 - Data handling: ask or infer `standard`; never infer `local-only` away from an explicit confidentiality request.
-- Style previews: two in standard, three in premium, none by default in quick; explicit requests override defaults. See [workflow-options.md](workflow-options.md).
+- Multi-layout template boards: two in standard, three in premium, none by default in quick; explicit requests override defaults. See [workflow-options.md](workflow-options.md).
 - New design only: infer separate content depth and visual whitespace. If unresolved and material, ask once whether the user wants a stage talk, a balanced classroom slide, or a reading document. "留白多" means more connected quiet space, not less evidence. Read the full outline and compile the layout plan before any content-specific previews. Never ask users to name layout IDs or choose a fixed set of page types.
 - Editable conversion: `image-to-editable-ppt`, offline OCR/hints, no PaddleOCR token.
 - Speaker notes: 45–90 seconds per content page and 20–40 seconds for a cover when time is unspecified.
@@ -107,6 +107,17 @@ The preflight JSON must record app/CLI/font availability, OCR and image-backend 
 - Supplied template/brand is the highest visual constraint.
 
 ## Run-mode behavior
+
+For a new design, put `run_mode`, `brief_status` and `pause_after` in the top-level planner request. `awaiting_brief:true` means ask and wait. After the user's reply record the agreed route. For example, “最后要可编辑 PPT，大纲先给我看，再让我选模板”:
+
+```bash
+python scripts/project_state.py init PROJECT --start-at outline --stop-after editable-deck --mode guided --pause-after outline --pause-after style-options --deliverable editable-pptx
+python scripts/project_state.py record PROJECT --preference brief_status=confirmed --decision "用户确认先看大纲，再选模板"
+```
+
+- Set the final endpoint with `--stop-after`, not the first review. Use `--pause-after` once per additional review; keep those stages in explicit targets. This never adds a requested file. Use `retarget --pause-after …` to replace extra reviews. Use `--clear-pauses` only if asked. Do not drop style previews from a new design to avoid waiting.
+- For an existing state during intake, record `brief_status=interviewing` or `awaiting_confirmation`; only change to `confirmed` or `delegated` with evidence. Before work, inspect `show`; stop on a pending review, unresolved interview, or paused run. Resume an accepted intermediate review only after the actual user response and a clean verify.
+- When `style_decision=ask-user`, show the actual multi-layout boards with the same content, save the unselected candidates, then `set-stage PROJECT style-options --status waiting_user --artifact style-options=/abs/options-v1.json` and end the turn. After an actual choice, record it and its reason in a versioned options file and set `--selected-style` on the style stage. Rebind and validate before completing it. The choice itself counts as this stop. If asked to pick automatically, record that delegation. “继续” alone is not a selection.
 
 Interview depth and production run mode are separate. An explicit request for an interview followed by automatic production uses the interview gate first, then `continuous`. A plain request for uninterrupted automatic production delegates intake decisions as described in `idea-interview.md`.
 

@@ -17,6 +17,7 @@ from pptx.dml.color import RGBColor
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Pt, Emu
+from edit_probe import unique_keys, walk
 from offline_prepare import binding, check_binding
 from slide_roles import title_for
 
@@ -228,16 +229,64 @@ def group(slide,spec):
     return obj
 
 
+def set_typeface(para, family, latin):
+    """Override only the two reviewed typefaces, including fields and existing defaults."""
+    for run in para._p.iterchildren(qn("a:r"), qn("a:fld")):
+        if len(run.findall(qn("a:rPr"))) > 1:
+            raise ValueError("ambiguous run properties")
+        run.get_or_add_rPr()
+    for props in para._p.iter(qn("a:rPr"), qn("a:defRPr"), qn("a:endParaRPr")):
+        if any(len(props.findall(qn(tag))) > 1 for tag in ("a:latin", "a:ea")):
+            raise ValueError("ambiguous run typefaces")
+        props.get_or_add_latin().set("typeface", latin)
+        ea = props.find(qn("a:ea"))
+        if ea is None:
+            ea = element("a:ea")
+            props.insert_element_before(ea, "a:cs", "a:sym", "a:hlinkClick",
+                                        "a:hlinkMouseOver", "a:rtl", "a:extLst")
+        ea.set("typeface", family)
+
+
+def adjust_text(obj, spec):
+    if obj.has_table:
+        frames = [cell.text_frame for cell in obj.table.iter_cells()]
+    elif obj.has_text_frame:
+        frames = [obj.text_frame]
+    else:
+        raise ValueError("font adjustments require a native text shape or table")
+    if not any(frame.text.strip() for frame in frames):
+        raise ValueError("font adjustments require nonempty native text")
+    family = spec.get("font_family")
+    latin = spec.get("latin_font_family", family)
+    if "font_family" in spec or "latin_font_family" in spec:
+        for name in (family, latin):
+            if (not isinstance(name, str) or not name or name.strip() != name
+                    or not name.isprintable() or name.startswith(("+mj-", "+mn-"))
+                    or any(c in name for c in "/\\,;:")
+                    or name.lower().endswith((".png", ".jpg", ".jpeg", ".svg", ".webp", ".ttf", ".otf", ".ttc"))):
+                raise ValueError("font_family and optional latin_font_family must be explicit family names")
+    scale = spec.get("font_scale", 1)
+    if type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0:
+        raise ValueError("font_scale must be a positive finite number")
+    for frame in frames:
+        for para in frame.paragraphs:
+            if family:
+                set_typeface(para, family, latin)
+            if "font_scale" in spec:
+                for run in para.runs:
+                    if run.font.size is None:
+                        raise ValueError("font_scale needs an explicit original font size")
+                    run.font.size = Emu(round(run.font.size*scale))
+
+
 def adjust(obj, spec):
     """Local corrections are relative to the exact hash-bound base only."""
-    obj.left += Pt(spec.get("dx_pt",0))
-    obj.top += Pt(spec.get("dy_pt",0))
-    if "font_scale" in spec:
-        for para in obj.text_frame.paragraphs:
-            for run in para.runs:
-                if run.font.size is None:
-                    raise ValueError("font_scale needs an explicit original font size")
-                run.font.size = Emu(round(run.font.size*spec["font_scale"]))
+    if "dx_pt" in spec:
+        obj.left += Pt(spec["dx_pt"])
+    if "dy_pt" in spec:
+        obj.top += Pt(spec["dy_pt"])
+    if {"font_family", "latin_font_family", "font_scale"}.intersection(spec):
+        adjust_text(obj, spec)
     if "picture_outline" in spec:
         # Native, reversible PowerPoint picture frame (no change to image bytes).
         if obj._element.tag != qn("p:pic"):
@@ -258,6 +307,30 @@ def adjust(obj, spec):
         paths.append(path)
         geom.append(paths)
         sp.replace(old,geom)
+
+
+def apply_adjustments(slide, items):
+    if not isinstance(items, list):
+        raise ValueError("adjustments must be a list")
+    pool = {}
+    for obj in walk(slide):
+        if obj.shape_id in pool:
+            raise ValueError("duplicate shape id")
+        pool[obj.shape_id] = obj
+    assigned = set()
+    allowed = {"id", "dx_pt", "dy_pt", "font_family", "latin_font_family", "font_scale", "picture_outline"}
+    for item in items:
+        if not isinstance(item, dict) or set(item) - allowed or len(item) < 2:
+            raise ValueError("invalid adjustment or unknown field")
+        sid = item.get("id")
+        if type(sid) is not int or sid < 1 or sid not in pool:
+            raise ValueError(f"expected an existing positive shape id: {sid}")
+        if "font_family" in item:
+            if sid in assigned:
+                raise ValueError(f"repeated font assignment for shape {sid}")
+            assigned.add(sid)
+    for item in items:
+        adjust(pool[item["id"]], item)
 
 
 def inventory(slide, height=6858000):
@@ -292,7 +365,7 @@ def inventory(slide, height=6858000):
 
 
 def run(plan_path, out, report):
-    plan=json.loads(plan_path.read_text(encoding="utf-8"))
+    plan=json.loads(plan_path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
     if plan.get("schema_version")!=1:
         raise ValueError("invalid semantic plan")
     src=check_binding(plan["input"])
@@ -305,8 +378,8 @@ def run(plan_path, out, report):
         if page["page"]!=i or page["title"]!=title_for(slide._element,height=prs.slide_height)[0]:
             raise ValueError(f"page {i} identity mismatch")
         pool=by_id(slide)
-        for item in page.get("adjustments",[]):
-            adjust(pool[item["id"]], item)
+        if "adjustments" in page:
+            apply_adjustments(slide, page["adjustments"])
         for item in page.get("names",[]):
             pool[item["id"]].name=item["name"]
         for block in page.get("paragraphs",[]):

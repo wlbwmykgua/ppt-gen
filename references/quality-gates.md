@@ -22,7 +22,7 @@ Final QA validates the deliverable(s) built at the current phase together with a
 |---|---|
 | `report-docx` | report DOCX; source manifest; claim ledger with report-bound evidence; project state/fresh verify; `--report-render-evidence` |
 | `outline` | outline artifact; slide-copy ledger; source manifest; claim ledger |
-| `style-options` | style-options ledger; 2–3 hashed exact-16:9 candidates; selection when advancing |
+| `style-options` | style-options ledger; 2–3 hashed 16:9 boards with identical planned page IDs and checked thumbnail geometry; selection when advancing |
 | `template-overview` | visual system, bound plan (except legacy), one exact-16:9 specimen per role, deterministic composer evidence, overview |
 | `slide-images` | slide images; slide manifest; slide-copy ledger; page-level text/visual evidence |
 | `image-pptx` | image PPTX; slide manifest/source images; slide-copy ledger; package/order; `--image-pptx-render-evidence` |
@@ -30,6 +30,7 @@ Final QA validates the deliverable(s) built at the current phase together with a
 | `revised-pptx` | original PPTX; revised PPTX; revision checkpoints; changed-page renders; whole-deck contact sheet |
 | `speaker-notes-docx` | notes DOCX; speaker-notes ledger; slide-copy ledger; accepted reference deck; `--speaker-notes-render-evidence` |
 | `ppt-notes` | notes-bearing PPTX; speaker-notes ledger; slide-copy ledger; accepted reference deck; native embedded-notes inspection |
+| `classroom-pack` | `--classroom-source` saved final PPTX + `--classroom-pack` directory; verify source/version, embedded font payloads, independent renders, slide order, full-frame PNGs and matching PDF per [classroom delivery](classroom.md) |
 
 Omitting any applicable bundle member for the deliverable(s) under review is a hard failure. Do not combine unrelated or stale Boolean results. A later phase may retain an earlier deliverable's QA only while the state still binds its exact artifact/authority hashes and transitive invalidation has not marked it stale.
 
@@ -40,7 +41,7 @@ Omitting any applicable bundle member for the deliverable(s) under review is a h
 | `brief` / inputs | source manifest, hashes, route/mode/targets/deliverables/privacy recorded; preflight completed | audience/purpose sufficient | corrupt/missing authority, prohibited remote handling |
 | `report` | valid nonempty DOCX; XML/relationships/media valid; no unresolved placeholders; headings/sources | render and inspect every page, tables, fonts, overflow, blanks | malformed/empty file, unsupported critical claim, visible defect |
 | `outline` | contiguous pages; slide ledger schema; source mapping; one judgment/page | coherent story and suitable visual logic | unsupported conclusion or chart without real data |
-| `style-options` | 2–3 fully decoded exact-16:9 files; hashes/prompts/parameters/scores; selection when advancing | same comparison content, readable Chinese, contrast, extensibility | wrong ratio, false critical copy, unusable contrast, no selected style at gate |
+| `style-options` | 2–3 exact-16:9 boards; v4 checks full-copy prompts, grid, tile hashes and pixel equality with each standalone page; parameters/scores; selection when advancing | hide captions and inspect each complete slide at readable size; same content/order across styles, varied layouts, contrast and extensibility | single slide substituted for a board, icons or excerpts replacing body/evidence, repeated layout with swapped titles, wrong ratio, false critical copy, unusable contrast, no selected style when advancing |
 | `template` | map covers every page in order; one exact-16:9 specimen per role; adaptive overview if requested | test the densest page and a quiet page, check focus, useful empty space, hierarchy, contrast and copy | stale plan, missing role, copied placeholder, lost evidence, non-16:9 source or AI-guessed grid |
 | `image-deck` | natural contiguous order; full decode; slide manifest/hash/dimensions; image PPTX package/order/media when requested | contact sheet plus every page full-size | missing page, corrupt image, wrong ratio/fact/order, clipping/unreadability |
 | `editable-deck` | valid nonempty PPTX; true slide order; package rels/media; exact ratio/count; ledger text; every page companion validation | render beside source; layers, coordinates, fonts, z-order, selectable objects | full-slide source bitmap with token overlays, hidden/empty editability, missing objects/media, text/shape overflow |

@@ -18,6 +18,7 @@ The user may request any subset. Record exact `deliverables` separately from exe
 - `revised-pptx`
 - `speaker-notes-docx`
 - `ppt-notes`
+- `classroom-pack` (one versioned directory at `qa-package`, [delivery steps](classroom.md))
 - `qa-report`
 
 For example, `image-deck` may produce only `slide-images`, only `image-pptx`, or both. Never create an unrequested sibling output merely because it shares a phase.
@@ -34,7 +35,7 @@ For a prompts-only request, use the [prompt handout variant](visual-system.md) o
 
 ## Style options
 
-Create 2–3 separate exact-16:9 preview images from identical representative content so style—not content—drives comparison. Vary the whole visual system. Save every prompt, file hash, geometry, parameters, hard-gate result, score, selection, and reason in `style-options.json`.
+Create 2–3 separate exact-16:9 **template boards**, one per style. Match the selected outline pages in order across boards (normally six independently readable, full-content 16:9 slides, 3 columns × 2 rows). Use a single-page sample only for a single page or explicit request. Save prompts, image hashes, standalone preview paths, geometry, parameters, review, score and decision in `style-options.json`. Show the boards, not just prompts. These samples are not production slides or the final catalog below.
 
 ## Template overview
 
@@ -87,6 +88,8 @@ uncertainty rather than claiming an exact delivery time.
 If `ppt-notes` is requested, validate the actual notes-bearing PPTX as a separate requested artifact. Inspect slide-to-notes relationships and native embedded text, then compare every slide's embedded notes with `speaker-notes.json`. A valid notes DOCX/JSON does not prove that notes were embedded; missing, empty, extra, stale, or wrong-slide notes block delivery.
 
 ## QA package
+
+The classroom package is a distinct final export of the saved editable or notes-bearing deck. Its static PPTX is not the earlier `image-pptx`. When the existing file only needs packaging, request just `classroom-pack` and register that saved file as `classroom-source`; do not fabricate prior stages. When creating a new deck keep all applicable upstream gates.
 
 Create `qa-report.json` with tri-state overall and per-gate status, top-level source-manifest/claim-ledger hashes, requested-artifact hashes, evidence paths, errors, and warnings. QA runs for every requested deliverable even when `qa-package`/`qa-report` is not itself requested; in that case keep the record as internal acceptance evidence rather than adding it to the user-facing deliverables.
 

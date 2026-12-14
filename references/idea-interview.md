@@ -6,15 +6,28 @@ Read this for a new brief, an unresolved inherited brief, or a material change o
 
 - Load the installed `grill-me` skill completely, then its `grilling` implementation completely. The shim's “Skill tool” means the host's available skill-loading mechanism; if no literal Skill tool exists, read the resolved `SKILL.md` files. Do not invent a tool call or copy a personal absolute path into the workflow.
 - If only `grilling` is installed, use it directly. If neither is available, disclose that briefly and use the rounds/confirmation procedure below as Ppt Gen's local fallback. Do not silently install anything or claim the companion ran.
-- Default: interview first. Explicit “直接做 / 不要问 / 其他你定 / 全套自动完成” delegates the unresolved choices in the scope of that instruction; record them as assumptions, not user-selected answers. An answer delegating one question does not delegate the entire project.
+- Default: interview first. “做一版、帮我做、先试试、按这个风格做” are not delegation. “直接做” can waive the opening interview without waiving style selection. “全程不停、全套自动完成、别再问了，全部你定” delegates all unresolved routine choices within scope. Record assumptions. A delegated answer to one question never cancels other review points.
 - “先问清楚，再自动做完” means interview now, then `continuous` production after confirmation. A later instruction to stop asking can end the interview and delegate remaining nonessential choices. Privacy/authorization blockers still require resolution.
 - On an unchanged resumed project, reuse the accepted brief; do not run a fresh interview just because the user says “继续”. Do not reinterpret an old confirmed brief as unapproved solely because this feature was added.
+
+## 第一轮：先约好在哪里停
+
+先读现有材料，第一次回复只问尚未解决、会改变方案的问题。通常一次 2–4 个，给简短选项和建议；已有答案直接沿用。支持交互选项时可用选项，提交问题后等待真实回答。以下是“帮我做一版课件”的示例，按场景改写，不机械照抄：
+
+1. **这次想拿到什么？** 只要大纲 / 只看模板样图 / 图片版 PPT / 可编辑 PPT / 两版都要。还需要报告或讲稿吗？
+2. **中途在哪里等你确认？** A. 看两套模板总览后我来选（推荐，每套一张图，通常含六种版式）；B. 先确认大纲，再选模板；C. 每步都等我；D. 全程自动。也可以指定其他节点，比如图片版完成后先给我看。
+3. **讲给谁、讲多久？** 例如同学听的 8 分钟课堂展示。没有硬性要求可以按内容安排。
+4. **有什么必须保留或避免的？** 例如公式严格照原稿、例题不变、留白多。已有要求不要重复问。
+
+用户可用一句话或字母简答。第一轮问完就停，不要边等边出图。先说清选择会导致的下一步，例如“最终交付可编辑 PPT，先让你看大纲，再用封面、概念对比、例题和图表等页做两套模板总览，选完才做正稿”。如果已给的回答明确接受了这份具体方案，不再要求重复确认。对只做报告、只写讲稿、忠实转换、指定修订等任务，裁掉不适用的选项。只有新增关键歧义才继续追问。
+
+“只看模板”是交付终点；“先选模板再做全稿”是中途暂停。“模板、选样、风格图”默认都指每个候选方向一张多版式总览，不是单页试色，也不是另外交付定稿后的全版式图册。用户说“做一版”仍可看两套总览；不能把未选样张当作定稿。选样等待期间，如果只说“继续”，请其选 A/B、提出调整，或明确授权代选。不要替用户猜。
 
 ## Work the decision tree in rounds
 
 Extract existing answers and inspect supplied material before asking. Distinguish observed facts, user choices, unresolved choices, and explicitly delegated defaults. A recommendation is not an answer until accepted or delegated.
 
-Build a small tree of decisions relevant to this task. Its frontier is all unresolved decisions whose prerequisites are settled. Ask that whole frontier in one round; questions that depend on an unanswered question belong to a later round. Recompute after each answer. Do not impose a three-question/two-follow-up cap or ask every possible question upfront.
+Prioritize the short opening round. Then resolve only material dependencies left open by the answers. Don't expand it into a generic questionnaire.
 
 Use the companion's numbered question/recommendation format in the user's language, with a short reason or tradeoff:
 
@@ -54,6 +67,6 @@ An explicit confirmation of this summary (including “按这个继续”) opens
 
 For resumable work, save `sources/production-brief.md` with the current summary, decision dependencies, answers and their provenance, open frontier, confirmation/delegation evidence, and latest round. Preserve `sources/user-brief.md` verbatim. Before state exists, the saved brief is enough; do not initialize invented production targets merely to store questions.
 
-Once the route is settled, initialize or reuse normal project state. Use existing `record --preference` fields such as `intake_mode=interview|delegated`, `brief_status=interviewing|awaiting_confirmation|confirmed|delegated`, and `production_brief_path=/absolute/path`; these are descriptive metadata, not script-enforced gates. Record material answers with `--decision` and delegated defaults with `--assumption`. Use the dedicated flags for source/privacy policies, not arbitrary preference keys.
+Once the route is settled, initialize or reuse normal project state. Record `brief_status=interviewing|awaiting_confirmation|confirmed|delegated` via `record --preference`. The first two block production until the brief is settled. Record material answers with `--decision`, delegated defaults with `--assumption`, and optionally `intake_mode` and `production_brief_path` as preferences. Use dedicated flags for privacy and sources.
 
 When awaiting answers, persist the brief and `pause` an initialized run with a reason; do not mark a production phase complete or add a mandatory `brief` target. At confirmation/delegation, register the production brief as an authority input owned by the earliest requested phase it affects, then `verify` and `resume`. On a later scope change, revisit only affected decisions, version the brief, and register its changed authority so dependent work is invalidated. Unaffected accepted work remains reusable.

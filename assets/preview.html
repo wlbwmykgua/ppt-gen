@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self' file:; img-src 'self' file:; script-src 'unsafe-inline'">
+<title>Ppt Gen · 字体与图标样本</title>
+<style>
+@font-face{font-family:lxgwwenkai;src:url("fonts/lxgwwenkai/LXGWWenKai-Regular.ttf") format("truetype")}
+@font-face{font-family:longcang;src:url("fonts/longcang/LongCang-Regular.ttf") format("truetype")}
+@font-face{font-family:mashanzheng;src:url("fonts/mashanzheng/MaShanZheng-Regular.ttf") format("truetype")}
+@font-face{font-family:zhimangxing;src:url("fonts/zhimangxing/ZhiMangXing-Regular.ttf") format("truetype")}
+@font-face{font-family:liujianmaocao;src:url("fonts/liujianmaocao/LiuJianMaoCao-Regular.ttf") format("truetype")}
+@font-face{font-family:zcoolkuaile;src:url("fonts/zcoolkuaile/ZCOOLKuaiLe-Regular.ttf") format("truetype")}
+@font-face{font-family:zcoolxiaowei;src:url("fonts/zcoolxiaowei/ZCOOLXiaoWei-Regular.ttf") format("truetype")}
+@font-face{font-family:zcoolqingkehuangyou;src:url("fonts/zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf") format("truetype")}
+@font-face{font-family:patrickhand;src:url("fonts/patrickhand/PatrickHand-Regular.ttf") format("truetype")}
+@font-face{font-family:kalam;src:url("fonts/kalam/Kalam-Regular.ttf") format("truetype")}
+*{box-sizing:border-box}
+body{max-width:1160px;padding:32px 24px;margin:auto;background:#f8f7f3;color:#29342f;font:15px/1.55 system-ui,sans-serif}
+h1,h2{font-weight:600;letter-spacing:.02em}h2{margin:38px 0 8px}h3{font-size:16px;margin:22px 0 0}
+a{color:#196454;text-underline-offset:4px}p{margin:8px 0 20px;color:#545e58}
+input{border:1px solid #becfc8;background:white;border-radius:8px;padding:12px;width:100%;color:inherit;font:inherit;margin:4px 0 10px}
+article{display:grid;grid-template-columns:235px 1fr;align-items:center;border-top:1px solid #dadfd8;padding:14px 0;gap:12px}
+small,code{font:13px/1.4 system-ui,sans-serif;color:#606d65;display:block}
+output{font-size:clamp(24px,3.6vw,44px);line-height:1.45;overflow-wrap:anywhere}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:14px;padding:16px 0}
+section a{background:white;padding:16px 6px;border-radius:8px;text-align:center;font-size:12px;overflow-wrap:anywhere;text-decoration:none}
+img{display:block;margin:0 auto 10px;width:30px;height:30px}
+@media(max-width:740px){article{grid-template-columns:auto}}
+</style>
+<main>
+<h1>Ppt Gen　字体与图标样本</h1>
+<p>可在下方试写，点击名称打开字体文件。此页直接读取本地字体，不代表已安装。浏览器可能对缺字自动回退，制作前请用 font_match.py 检查实际文字。</p>
+<h2>中文字体</h2>
+<label>试写<input id="zh" value="今天，和你一起做笔记 2026" maxlength="80"></label>
+<article><div><a href="fonts/lxgwwenkai/LXGWWenKai-Regular.ttf">霞鹜文楷</a><small>LXGW WenKai</small><small>自然手写 · 笔记与短句 · <a href="fonts/lxgwwenkai/OFL.txt">许可</a></small></div><output for="zh" style="font-family:lxgwwenkai">今天，和你一起做笔记 2026</output></article>
+<article><div><a href="fonts/longcang/LongCang-Regular.ttf">龙藏体</a><small>Long Cang</small><small>随笔手写 · 批注与引语 · <a href="fonts/longcang/OFL.txt">许可</a></small></div><output for="zh" style="font-family:longcang">今天，和你一起做笔记 2026</output></article>
+<article><div><a href="fonts/mashanzheng/MaShanZheng-Regular.ttf">马善政毛笔楷书</a><small>Ma Shan Zheng</small><small>厚笔楷书 · 封面与标题 · <a href="fonts/mashanzheng/OFL.txt">许可</a></small></div><output for="zh" style="font-family:mashanzheng">今天，和你一起做笔记 2026</output></article>
+<article><div><a href="fonts/zhimangxing/ZhiMangXing-Regular.ttf">志莽行书</a><small>Zhi Mang Xing</small><small>行书 · 短标题 · <a href="fonts/zhimangxing/OFL.txt">许可</a></small></div><output for="zh" style="font-family:zhimangxing">今天，和你一起做笔记 2026</output></article>
+<article><div><a href="fonts/liujianmaocao/LiuJianMaoCao-Regular.ttf">刘建毛草</a><small>Liu Jian Mao Cao</small><small>草书 · 极短题签 · <a href="fonts/liujianmaocao/OFL.txt">许可</a></small></div><output for="zh" style="font-family:liujianmaocao">今天，和你一起做笔记 2026</output></article>
+<article><div><a href="fonts/zcoolkuaile/ZCOOLKuaiLe-Regular.ttf">站酷快乐体</a><small>ZCOOL KuaiLe</small><small>趣味圆体 · 生活与宠物 · <a href="fonts/zcoolkuaile/OFL.txt">许可</a></small></div><output for="zh" style="font-family:zcoolkuaile">今天，和你一起做笔记 2026</output></article>
+<article><div><a href="fonts/zcoolxiaowei/ZCOOLXiaoWei-Regular.ttf">站酷小薇体</a><small>ZCOOL XiaoWei</small><small>人文展示 · 专题与引言 · <a href="fonts/zcoolxiaowei/OFL.txt">许可</a></small></div><output for="zh" style="font-family:zcoolxiaowei">今天，和你一起做笔记 2026</output></article>
+<article><div><a href="fonts/zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf">站酷庆科黄油体</a><small>ZCOOL QingKe HuangYou</small><small>醒目标题 · 数据与品牌 · <a href="fonts/zcoolqingkehuangyou/OFL.txt">许可</a></small></div><output for="zh" style="font-family:zcoolqingkehuangyou">今天，和你一起做笔记 2026</output></article>
+<h2>英文字体</h2>
+<label>试写<input id="en" value="Sketch ideas, one line at a time. 2026" maxlength="80"></label>
+<article><div><a href="fonts/patrickhand/PatrickHand-Regular.ttf">Patrick Hand</a><small>Patrick Hand</small><small>英文手写 · 铅笔笔记 · <a href="fonts/patrickhand/OFL.txt">许可</a></small></div><output for="en" style="font-family:patrickhand">Sketch ideas, one line at a time. 2026</output></article>
+<article><div><a href="fonts/kalam/Kalam-Regular.ttf">Kalam</a><small>Kalam</small><small>英文手写 · 斜体批注 · <a href="fonts/kalam/OFL.txt">许可</a></small></div><output for="en" style="font-family:kalam">Sketch ideas, one line at a time. 2026</output></article>
+<h2>线性图标</h2>
+<p>点击打开独立 SVG 文件。Lucide 1.91.0 · <a href="icons/lucide/LICENSE">完整许可</a> · <a href="icons/lucide/index.json">文件索引</a></p>
+<h3>箭头与流程</h3><section>
+<a href="icons/lucide/arrow-up.svg"><img src="icons/lucide/arrow-up.svg" alt="">arrow-up</a>
+<a href="icons/lucide/arrow-down.svg"><img src="icons/lucide/arrow-down.svg" alt="">arrow-down</a>
+<a href="icons/lucide/arrow-left.svg"><img src="icons/lucide/arrow-left.svg" alt="">arrow-left</a>
+<a href="icons/lucide/arrow-right.svg"><img src="icons/lucide/arrow-right.svg" alt="">arrow-right</a>
+<a href="icons/lucide/arrow-up-right.svg"><img src="icons/lucide/arrow-up-right.svg" alt="">arrow-up-right</a>
+<a href="icons/lucide/arrow-down-right.svg"><img src="icons/lucide/arrow-down-right.svg" alt="">arrow-down-right</a>
+<a href="icons/lucide/arrow-left-right.svg"><img src="icons/lucide/arrow-left-right.svg" alt="">arrow-left-right</a>
+<a href="icons/lucide/chevron-right.svg"><img src="icons/lucide/chevron-right.svg" alt="">chevron-right</a>
+<a href="icons/lucide/corner-down-right.svg"><img src="icons/lucide/corner-down-right.svg" alt="">corner-down-right</a>
+<a href="icons/lucide/move-right.svg"><img src="icons/lucide/move-right.svg" alt="">move-right</a>
+<a href="icons/lucide/redo-2.svg"><img src="icons/lucide/redo-2.svg" alt="">redo-2</a>
+<a href="icons/lucide/refresh-cw.svg"><img src="icons/lucide/refresh-cw.svg" alt="">refresh-cw</a>
+</section>
+<h3>笔与标注</h3><section>
+<a href="icons/lucide/pen-tool.svg"><img src="icons/lucide/pen-tool.svg" alt="">pen-tool</a>
+<a href="icons/lucide/pencil.svg"><img src="icons/lucide/pencil.svg" alt="">pencil</a>
+<a href="icons/lucide/highlighter.svg"><img src="icons/lucide/highlighter.svg" alt="">highlighter</a>
+<a href="icons/lucide/brush.svg"><img src="icons/lucide/brush.svg" alt="">brush</a>
+<a href="icons/lucide/spline.svg"><img src="icons/lucide/spline.svg" alt="">spline</a>
+<a href="icons/lucide/underline.svg"><img src="icons/lucide/underline.svg" alt="">underline</a>
+<a href="icons/lucide/circle-check.svg"><img src="icons/lucide/circle-check.svg" alt="">circle-check</a>
+<a href="icons/lucide/check.svg"><img src="icons/lucide/check.svg" alt="">check</a>
+<a href="icons/lucide/x.svg"><img src="icons/lucide/x.svg" alt="">x</a>
+<a href="icons/lucide/star.svg"><img src="icons/lucide/star.svg" alt="">star</a>
+<a href="icons/lucide/sparkles.svg"><img src="icons/lucide/sparkles.svg" alt="">sparkles</a>
+<a href="icons/lucide/sticky-note.svg"><img src="icons/lucide/sticky-note.svg" alt="">sticky-note</a>
+</section>
+<h3>课堂与学习</h3><section>
+<a href="icons/lucide/book-open.svg"><img src="icons/lucide/book-open.svg" alt="">book-open</a>
+<a href="icons/lucide/notebook-pen.svg"><img src="icons/lucide/notebook-pen.svg" alt="">notebook-pen</a>
+<a href="icons/lucide/graduation-cap.svg"><img src="icons/lucide/graduation-cap.svg" alt="">graduation-cap</a>
+<a href="icons/lucide/school.svg"><img src="icons/lucide/school.svg" alt="">school</a>
+<a href="icons/lucide/presentation.svg"><img src="icons/lucide/presentation.svg" alt="">presentation</a>
+<a href="icons/lucide/lightbulb.svg"><img src="icons/lucide/lightbulb.svg" alt="">lightbulb</a>
+<a href="icons/lucide/calculator.svg"><img src="icons/lucide/calculator.svg" alt="">calculator</a>
+<a href="icons/lucide/clipboard-list.svg"><img src="icons/lucide/clipboard-list.svg" alt="">clipboard-list</a>
+</section>
+<h3>数据与图表</h3><section>
+<a href="icons/lucide/chart-column.svg"><img src="icons/lucide/chart-column.svg" alt="">chart-column</a>
+<a href="icons/lucide/chart-bar.svg"><img src="icons/lucide/chart-bar.svg" alt="">chart-bar</a>
+<a href="icons/lucide/chart-line.svg"><img src="icons/lucide/chart-line.svg" alt="">chart-line</a>
+<a href="icons/lucide/chart-pie.svg"><img src="icons/lucide/chart-pie.svg" alt="">chart-pie</a>
+<a href="icons/lucide/chart-area.svg"><img src="icons/lucide/chart-area.svg" alt="">chart-area</a>
+<a href="icons/lucide/chart-scatter.svg"><img src="icons/lucide/chart-scatter.svg" alt="">chart-scatter</a>
+<a href="icons/lucide/database.svg"><img src="icons/lucide/database.svg" alt="">database</a>
+<a href="icons/lucide/table-2.svg"><img src="icons/lucide/table-2.svg" alt="">table-2</a>
+<a href="icons/lucide/trending-up.svg"><img src="icons/lucide/trending-up.svg" alt="">trending-up</a>
+<a href="icons/lucide/trending-down.svg"><img src="icons/lucide/trending-down.svg" alt="">trending-down</a>
+</section>
+<h3>应用与交互</h3><section>
+<a href="icons/lucide/smartphone.svg"><img src="icons/lucide/smartphone.svg" alt="">smartphone</a>
+<a href="icons/lucide/monitor.svg"><img src="icons/lucide/monitor.svg" alt="">monitor</a>
+<a href="icons/lucide/layout-dashboard.svg"><img src="icons/lucide/layout-dashboard.svg" alt="">layout-dashboard</a>
+<a href="icons/lucide/settings.svg"><img src="icons/lucide/settings.svg" alt="">settings</a>
+<a href="icons/lucide/search.svg"><img src="icons/lucide/search.svg" alt="">search</a>
+<a href="icons/lucide/messages-square.svg"><img src="icons/lucide/messages-square.svg" alt="">messages-square</a>
+<a href="icons/lucide/bell.svg"><img src="icons/lucide/bell.svg" alt="">bell</a>
+<a href="icons/lucide/mouse-pointer-click.svg"><img src="icons/lucide/mouse-pointer-click.svg" alt="">mouse-pointer-click</a>
+</section>
+<h3>人物与协作</h3><section>
+<a href="icons/lucide/user-round.svg"><img src="icons/lucide/user-round.svg" alt="">user-round</a>
+<a href="icons/lucide/users-round.svg"><img src="icons/lucide/users-round.svg" alt="">users-round</a>
+<a href="icons/lucide/contact.svg"><img src="icons/lucide/contact.svg" alt="">contact</a>
+<a href="icons/lucide/handshake.svg"><img src="icons/lucide/handshake.svg" alt="">handshake</a>
+<a href="icons/lucide/smile.svg"><img src="icons/lucide/smile.svg" alt="">smile</a>
+</section>
+<h3>宠物与生活</h3><section>
+<a href="icons/lucide/cat.svg"><img src="icons/lucide/cat.svg" alt="">cat</a>
+<a href="icons/lucide/dog.svg"><img src="icons/lucide/dog.svg" alt="">dog</a>
+<a href="icons/lucide/paw-print.svg"><img src="icons/lucide/paw-print.svg" alt="">paw-print</a>
+<a href="icons/lucide/bone.svg"><img src="icons/lucide/bone.svg" alt="">bone</a>
+<a href="icons/lucide/heart.svg"><img src="icons/lucide/heart.svg" alt="">heart</a>
+<a href="icons/lucide/house.svg"><img src="icons/lucide/house.svg" alt="">house</a>
+<a href="icons/lucide/coffee.svg"><img src="icons/lucide/coffee.svg" alt="">coffee</a>
+<a href="icons/lucide/calendar.svg"><img src="icons/lucide/calendar.svg" alt="">calendar</a>
+<a href="icons/lucide/clock.svg"><img src="icons/lucide/clock.svg" alt="">clock</a>
+</section>
+</main>
+<script>
+for (const input of document.querySelectorAll("input")) {
+  input.oninput = () => {
+    for (const out of document.querySelectorAll("output[for=" + input.id + "]")) {
+      out.textContent = input.value || input.defaultValue;
+    }
+  };
+}
+</script>
+</html>

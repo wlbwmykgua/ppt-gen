@@ -35,10 +35,10 @@
 ```
 先按简报确定主线和预算，再按大纲复跑。用稳定 ID 追踪评分点和章节，核对每项覆盖是否有实质证据。未覆盖的必选项应补证据或明确告知，不可虚构。每页回答一个问题，说明结论、依据、与下一页关系。封面、演示等非论证页可用角色说明。主线优先于照抄章节；保留完整细节到附录需符合授权与页数。
 
-未指定制作档位时，规划和项目初始化均默认 `standard`（两张选样，不单独生成模板样板）。若简报或已启用的偏好指定了其他档位，初始化时将规划结果传给 `--quality`。续做沿用项目已保存的档位；缺少档位时按标准模式推算新增阶段。明确要求的模板或阶段优先。
+未指定制作档位时，规划和项目初始化均默认 `standard`（两套多版式总览，不另做定稿图册）。若简报或已启用的偏好指定了其他档位，初始化时将规划结果传给 `--quality`。续做沿用项目已保存的档位；缺少档位时按标准模式推算新增阶段。明确要求的模板或阶段优先。
 
 - `scene`: course / pitch / research / analysis / portrait / work / general。可省略自动建议。
-- `quality`: quick / standard / premium，与 guided / stepwise / continuous 独立。默认快速不试样、标准比较两张、精品三张；顶层 `preview_count` 可指定 2 或 3，`stop_after:"style-options"` 只看样张。用同一页真实文案，默认最难页，指定代表页用 `sample_id`。复用前核对最终文案、视觉与哈希。已有定稿、忠实还原设置 fixed_design / reconstruction，明确 request_previews、request_overview 时覆盖默认。将实际阶段传给 init --target 或 retarget --target；不要无条件从头跑。
+- `quality`: quick / standard / premium，与 guided / stepwise / continuous 独立。默认快速不试样、标准比较两套、精品三套；顶层 `preview_count` 可指定 2 或 3，`stop_after:"style-options"` 只看候选总览。每套一张图，同一组代表页。`sample_id` 是必含页，默认最难页，不代表只看这一页。详见 [选样](visual-system.md)。已有定稿、忠实还原设置 fixed_design / reconstruction，明确 request_previews、request_overview 时覆盖默认。将实际阶段传给 init --target 或 retarget --target；不要无条件从头跑。
 - `whitespace`: airy 留白多、balanced 均衡（默认）、compact 紧凑；与下方 density 独立，可逐页说明例外。新设计先读完整大纲并标注每页 layout，见 [visual-system.md](visual-system.md)。`layout_ids` 是全稿版式，`layouts` 仅是计划另做的样板数量，不是总页数。awaiting-outline / needs-layout-review 不能开图；明确旧六版时才设 legacy_six。
 - `density`: light 口头演讲、standard 日常、rich 课程/分析默认（增加证据与例子）、reading 书面阅读。投屏先看最密页的可读性；把细节移至讲稿或附录，禁止靠不断缩小字号塞满页面。
 - `fidelity`: faithful 保持原图、文案及信息顺序，仅修复重建缺陷；polish 允许字号、对齐和留白调整；redesign 按内容重组。后两种需有相应授权，不能借此更新事实。原生页保留，混合页先核实哪些区域需重建。

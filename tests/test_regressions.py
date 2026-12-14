@@ -150,8 +150,78 @@ class OfflineTests(LocalCase):
 
 
 class StateTests(LocalCase):
+    def current(self):
+        return json.loads((self.root / ps.MANIFEST_NAME).read_text())
+
+    def test_one_version_is_not_consent_to_skip(self):
+        request = {"brief":"给同学讲定积分，帮我做一版 PPT"}
+        first = bm.plan(request)
+        self.assertTrue(first["awaiting_brief"])
+        self.assertEqual((first["run_mode"], first["style_decision"], first["previews"]),
+                         ("guided","ask-user",2))
+        self.assertEqual(bm.plan(dict(request,brief_status="delegated"))["style_decision"],"ask-user")
+        auto = bm.plan(dict(request,brief_status="delegated",run_mode="continuous"))
+        self.assertFalse(auto["awaiting_brief"])
+        self.assertEqual(auto["style_decision"],"automatic")
+        for override in (dict(stop_after="outline"),dict(fixed_design=True),dict(reconstruction=True)):
+            self.assertEqual(bm.plan(dict(request,**override))["style_decision"],"none")
+        self.assertEqual(bm.plan(dict(request,stop_after="style-options"))["style_decision"],"preview-only")
+        with self.assertRaises(ValueError):
+            bm.plan(dict(request,run_mode="continuous",pause_after=["outline"]))
+
+    def test_checkpoint_is_not_an_endpoint(self):
+        self.state_command("init",self.root,"--start-at","outline","--stop-after","editable-deck",
+                           "--pause-after","outline","--pause-after","style-options","--deliverable","editable-pptx")
+        self.state_command("record",self.root,"--preference","brief_status=awaiting_confirmation")
+        self.state_command("resume",self.root,"--force",success=False)
+        self.state_command("set-stage",self.root,"outline","--status","running",success=False)
+        self.state_command("record",self.root,"--preference","brief_status=confirmed")
+        self.state_command("set-stage",self.root,"outline","--status","completed","--qa","passed",
+                           "--artifact","outline="+str(self.write("outline.md","原稿")))
+        self.state_command("record",self.root,"--decision","保留例题")
+        self.state_command("verify",self.root)
+        self.state_command("set-stage",self.root,"style-options","--status","running",success=False)
+        s = self.current()
+        self.assertEqual((s["pending_review"],s["stop_after"],s["run_status"]),("outline","editable-deck","paused"))
+        self.state_command("resume",self.root)
+        self.assertNotIn("pending_review",self.current())
+        self.state_command("set-stage",self.root,"style-options","--status","running")
+
+    def test_no_production_across_unresolved_style_choice(self):
+        self.state_command("init",self.root,"--start-at","style-options","--stop-after","image-deck")
+        self.assertEqual(self.current()["run_status"],"paused")
+        self.state_command("set-stage",self.root,"style-options","--status","running",success=False)
+        self.state_command("record",self.root,"--preference","brief_status=confirmed")
+        self.state_command("record",self.root,"--preference","selected_style=A",success=False)
+        self.state_command("set-stage",self.root,"style-options","--selected-style","A",success=False)
+        sample = "style-options="+str(self.write("options.json",{"selected_id":None}))
+        self.state_command("set-stage",self.root,"style-options","--status","waiting_user","--artifact",sample)
+        self.state_command("resume",self.root,"--force")
+        self.assertEqual(self.current()["run_status"],"paused")
+        self.state_command("set-stage",self.root,"image-deck","--status","running",success=False)
+        self.state_command("set-page",self.root,"image-deck","1","--status","running",success=False)
+        self.state_command("adopt",self.root,"image-deck","--artifact",sample,success=False)
+        picked = "style-options="+str(self.write("picked.json",{"selected_id":"B"}))
+        self.state_command("set-stage",self.root,"style-options","--status","completed","--qa","passed",
+                           "--selected-style","B","--artifact",picked)
+        self.state_command("set-stage",self.root,"image-deck","--status","running")
+        self.assertEqual(self.current()["run_status"],"active")
+
+    def test_explicit_review_overrides_quick_and_survives_retarget(self):
+        self.assertEqual(bm.plan({"options":{"quality":"quick"},"pause_after":["style-options"]})["previews"],2)
+        self.state_command("init",self.root,"--start-at","outline","--stop-after","image-deck",
+                           "--quality","quick","--pause-after","style-options")
+        self.state_command("retarget",self.root,"--stop-after","editable-deck")
+        self.assertIn("style-options",self.current()["targets"])
+        self.state_command("retarget",self.root,"--pause-after","outline")
+        self.assertEqual(self.current()["pause_after"],["outline"])
+        self.state_command("retarget",self.root,"--mode","continuous","--pause-after","outline",success=False)
+        self.state_command("retarget",self.root,"--mode","continuous")
+        self.assertEqual(self.current()["pause_after"],[])
+
     def test_outline_change_stales_existing_plan_but_not_the_report(self):
         self.state_command("init",self.root,"--start-at","report","--stop-after","image-deck")
+        self.state_command("record",self.root,"--preference","brief_status=confirmed")
         self.state_command("record",self.root,"--preference","outline_mode=broken",success=False)
         self.state_command("record",self.root,"--preference","outline_mode=smart")
         self.state_command("set-stage",self.root,"outline","--status","running")

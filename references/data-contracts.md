@@ -87,7 +87,7 @@ For final-delivery QA, `source-manifest.json` and `claim-ledger.json` are first-
 }
 ```
 
-For [outline revisions](workflow-options.md), store the per-project `outline_mode` and, for a single paginated source, the original page count and page mapping. Keep `source_pages`, `addition_reason`, `appendix`, internal layout and talking points outside display copy. Always include `footer` (empty string when absent). Optional `prompt_role` is `cover`, `content`, `appendix`, `closing` or `slide` (default: unspecified). Keep derivations external to the bound ledger: layout plan v2 removes the verbose v1 `pages[].prompt`; use [short prompts](visual-system.md) from the current page. Never use an embedded stale `image_prompt` as source text.
+For [outline revisions](workflow-options.md), store the per-project `outline_mode` and, for a single paginated source, the original page count and page mapping. Keep `source_pages`, `addition_reason`, `appendix`, internal layout and talking points outside display copy. Always include `footer` (empty string when absent). Optional `prompt_role` is `cover`, `content`, `appendix`, `closing` or `slide` (default: unspecified). Keep derivations external to the bound ledger: layout plan v2+ removes the verbose v1 `pages[].prompt`; use [short prompts](visual-system.md) from the current page. Never use an embedded stale `image_prompt` as source text.
 
 Every slide records an explicit `claim_ids` array. Claims and
 `claims[].used_on_slides` must agree in both directions. A cover, section, or
@@ -109,6 +109,8 @@ unavailable or does not see the authoritative copy, delivery fails closed.
 Merely repeating words inside the manifest or review JSON is not evidence.
 
 New outline-led work: annotate each slide with `layout: {id, focus, reason, composition, whitespace?}` per [visual-system.md](visual-system.md). The role ID is shared by pages with the same reading structure, not the unique slide ID. Compile the complete reviewed ledger with `layout_plan.py`. Add its output object verbatim as `layout_plan` in style-options and visual-system, set each preview's `prompt_sha256` to its saved UTF-8 file hash, and use the plan's `comparison_content_id` and ordered `layouts`. Recompile if the bound outline changes and reconsider only affected design decisions. A standalone style experiment may bind a reviewed structural outline instead of a production ledger; rebind to the final ledger and recheck copy before proceeding to production. The examples below show the historical no-plan format, accepted for fixed/classic packages.
+
+Layout plan v4 binds `preview: {format, page_ids, columns, rows}` or null if no preview anchor. `comparison_content_id` is one included page, not the entire preview. For a board, save the full-copy `--preview` prompt and add one `preview_tiles` entry per planned page in reading order, e.g. `{"id":"opening","box":[76,260,1024,576],"path":"/abs/A/01.png","sha256":"..."}`. Measure [x,y,width,height] of actual 16:9 frames in final board pixels, excluding labels and borders. Bind each lossless standalone preview by absolute path and SHA-256; its dimensions and decoded pixels must match that region exactly. Inspect each page for meaning and text accuracy separately. Use a single-slide candidate only when the plan states single. Existing v1–v3 records remain readable; only archived v3 prompts may use the old `preview_copy` filtering. Recompile new boards with v4.
 
 `style-options.json` makes the style gate resumable:
 
@@ -292,6 +294,8 @@ estimated time must be identified as an estimate, not an actual rehearsal durati
 When `ppt-notes` is requested, the notes-bearing PPTX is a validated deliverable, not merely a rendering convenience. Inspect the PPTX package's slide-to-`notesSlide` relationships and native notes text, then reconcile every embedded page against `speaker-notes.json`, `slide-copy-ledger.json`, and the reference deck. Missing/extra notes, notes attached to the wrong slide, empty embedded notes, or a JSON/DOCX-only pass while the PPTX lacks matching notes are hard failures.
 
 ## Render evidence
+
+For `classroom-pack`, use the separate [classroom contract](classroom.md): the directory digest covers three files and classroom.json. Supply `--classroom-source` independently, not a path inferred from the package. It does not replace image or editable reconstruction evidence.
 
 `--report-render-evidence`, `--image-pptx-render-evidence`, and
 `--speaker-notes-render-evidence` accept a JSON manifest, not a loose image or

@@ -19,9 +19,11 @@
 | Python + Pillow | 图片读取、结构校验、状态和来源管理 | 执行对应辅助脚本时需要 |
 | python-pptx | 图文分组、对象关系修订与副本实改检查 | 由 `requirements.txt` 安装 |
 | LibreOffice (`soffice`) | DOCX / PPTX 转 PDF 并渲染验收 | 需要相应交付验收时 |
-| Poppler (`pdftoppm`) | PDF 页面转图 | 需要相应渲染验收时 |
+| Poppler（`pdftoppm`、`pdfinfo`、`pdffonts`） | PDF 页面转图、页面尺寸与字体核查 | 渲染验收、[课堂放映包](../references/classroom.md) |
 | Swift + Apple Vision | 本地文字识别 | 图片页验收与可编辑重建路线 |
 | `editppt` | 可编辑重建任务准备 | 使用该重建路线时 |
+
+请保留整个 `assets/` 目录及其索引和许可。内置字体的每个子目录都有 OFL.txt，图标许可见 [Lucide LICENSE](../assets/icons/lucide/LICENSE)。[本地预览](../assets/preview.html)可直接读取字体文件，不代表 Office 已能调用它们。
 | 中文字体 | 避免字形缺失和换行差异 | 中文文档与演示稿 |
 
 完整路线已面向 macOS 验证。Linux / Windows 可以运行部分辅助脚本，但 Apple Vision 不可用时依赖它的阶段会停止；不会自动切换到在线 OCR。

@@ -44,10 +44,12 @@ DELIVERABLE_STAGE = {
     "revised-pptx": "deck-revision",
     "speaker-notes-docx": "speaker-notes",
     "ppt-notes": "speaker-notes",
+    "classroom-pack": "qa-package",
     "qa-report": "qa-package",
 }
 DELIVERABLE_ROLES = list(DELIVERABLE_STAGE)
 REQUIRED_QA_ARTIFACT_ROLES = {
+    "classroom-pack": {"classroom-pack", "classroom-source"},
     "report-docx": {"report", "report-render-evidence"},
     "outline": {"outline", "slide-copy-ledger"},
     "style-options": {"style-options"},
@@ -745,9 +747,60 @@ def stage_completion_errors(data: dict[str, Any], stage: str) -> list[str]:
     return errors
 
 
+OPEN_BRIEF = ("interviewing", "awaiting_confirmation")
+VISUAL_OUTPUTS = {"template", "image-deck", "editable-deck"}
+
+
+def review_points(mode, targets, requested):
+    if requested and mode == "continuous":
+        raise SystemExit("Use guided mode for review stops, not continuous")
+    if any(s not in targets for s in requested):
+        raise SystemExit("--pause-after must name a requested stage within the route")
+    return [s for s in targets if s in requested]
+
+
+def require_style_round(data):
+    if (data["run_mode"] != "continuous" and "style-options" in data["targets"]
+            and VISUAL_OUTPUTS.intersection(data["targets"])
+            and data["stages"]["style-options"]["status"] not in {"waiting_user", "completed"}):
+        raise SystemExit("Show the current previews and set style-options to waiting_user before recording a choice")
+
+
+def require_ready(data, stage):
+    """Do not let a downstream write start work across an unresolved decision."""
+    if stage != "brief" and data["preferences"].get("brief_status") in OPEN_BRIEF:
+        raise SystemExit("Finish the intake questions and confirm the brief before production")
+    pending = data.get("pending_review")
+    if pending and STAGES.index(stage) > STAGES.index(pending):
+        raise SystemExit(f"Waiting for review after {pending}; resume only after the user responds")
+    for prior in data["targets"]:
+        if prior == stage:
+            break
+        status = data["stages"][prior]["status"]
+        if status == "waiting_user" or (status != "completed" and
+                (prior in data.get("pause_after", []) or data["run_mode"] == "stepwise")):
+            raise SystemExit(f"Resolve the review at {prior} before starting {stage}")
+    if stage in VISUAL_OUTPUTS and "style-options" in data["targets"]:
+        if data["stages"]["style-options"]["status"] != "completed" or not selected_style(data):
+            raise SystemExit("Choose and accept the style previews before producing visual pages")
+
+
+def request_review(data, stage):
+    if stage == "style-options" and selected_style(data):
+        return False  # the selection itself answers this review
+    if data["run_mode"] == "stepwise" or stage in data.get("pause_after", []):
+        if stage != data["targets"][-1]:
+            data["pending_review"] = stage
+            return True
+    return False
+
+
 def derive_run_state(data: dict[str, Any], preferred: str | None = None) -> None:
     current = first_unresolved_target(data)
     data["current_stage"] = current
+    review = data.get("pending_review")
+    if review and (review not in data["targets"] or data["stages"][review]["status"] != "completed" or not current):
+        data.pop("pending_review", None)
     if current is None:
         data["run_status"] = "completed"
         return
@@ -756,7 +809,8 @@ def derive_run_state(data: dict[str, Any], preferred: str | None = None) -> None
         raise SystemExit("Cannot mark run completed while target stages remain unfinished")
     if preferred == "cancelled" or current_status == "cancelled":
         data["run_status"] = "cancelled"
-    elif current_status == "waiting_user":
+    elif (current_status == "waiting_user" or data.get("pending_review")
+          or data["preferences"].get("brief_status") in OPEN_BRIEF):
         data["run_status"] = "paused"
     elif current_status == "failed":
         data["run_status"] = "blocked"
@@ -799,6 +853,9 @@ def mark_stage_stale(data: dict[str, Any], stage: str, reason: str | None = None
         return False
     changed = item["status"] != "stale" or item["qa"] != "not_run"
     item["status"] = "stale"
+    if stage == "style-options":
+        item["selection"] = None
+        data["preferences"].pop("selected_style", None)
     item["qa"] = "not_run"
     item["revision"] = int(item.get("revision", 0)) + 1
     if reason and reason not in item["warnings"]:
@@ -917,6 +974,12 @@ def manifest_errors(data: Any) -> list[str]:
         if stage not in STAGES:
             errors.append(f"unknown target stage {stage!r}")
 
+    pauses = data.get("pause_after", [])
+    if (not isinstance(pauses, list) or pauses != [s for s in targets if s in pauses]
+            or (pauses and data.get("run_mode") == "continuous")):
+        errors.append("pause_after must contain ordered target stages in an interactive run")
+    if data.get("pending_review") is not None and data["pending_review"] not in targets:
+        errors.append("pending_review must identify a target")
     stages = data.get("stages")
     if not isinstance(stages, dict):
         errors.append("stages must be an object")
@@ -1322,7 +1385,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         raw_targets = args.target or default_route_targets(args.start_at, args.stop_after)
         if not args.target:
             raw_targets = filter_targets(
-                raw_targets, args.quality, args.deliverable or [], (args.start_at, args.stop_after)
+                raw_targets, args.quality, args.deliverable or [], (args.start_at, args.stop_after, *args.pause_after)
             )
         targets = canonical_targets(raw_targets, args.start_at, args.stop_after)
         deliverables = canonical_deliverables(args.deliverable or [])
@@ -1335,6 +1398,7 @@ def cmd_init(args: argparse.Namespace) -> None:
             "project_name": args.name or project.name,
             "project_dir": str(project),
             "run_mode": args.mode,
+            "pause_after": review_points(args.mode, targets, args.pause_after),
             "run_status": "active",
             "start_at": args.start_at,
             "stop_after": args.stop_after,
@@ -1360,6 +1424,10 @@ def cmd_init(args: argparse.Namespace) -> None:
             "created_at": created,
             "updated_at": created,
         }
+        if args.mode != "continuous" and {"style-options", "template", "image-deck"}.intersection(targets):
+            # New interactive design runs need an actual answer. Never retrofit this onto old jobs.
+            data["preferences"]["brief_status"] = "interviewing"
+            derive_run_state(data)
         refresh_dependencies(data)
         append_history(
             data,
@@ -1393,6 +1461,9 @@ def cmd_show(args: argparse.Namespace) -> None:
             f"Targets: {', '.join(data['targets'])} | "
             f"Deliverables: {', '.join(data['deliverables']) or '(none)'}"
         )
+        print(f"Brief: {data['preferences'].get('brief_status', '-')} | "
+              f"Review after: {', '.join(data.get('pause_after', [])) or '(mode defaults)'} | "
+              f"Pending review: {data.get('pending_review') or '-'}")
         policies = data.get("policies", {})
         print(
             f"Policies: source={policies.get('source_policy') or '(unset)'} | "
@@ -1461,6 +1532,10 @@ def cmd_record(args: argparse.Namespace) -> None:
     with state_lock(args.project_dir) as path:
         data = load_locked(path)
         preferences = parse_pairs(args.preference, "--preference")
+        if "brief_status" in preferences and preferences["brief_status"] not in (*OPEN_BRIEF, "confirmed", "delegated"):
+            raise SystemExit("Invalid brief_status")
+        if preferences.get("selected_style"):
+            require_style_round(data)
         reserved_policy_keys = {"source_policy", "data_handling", "ocr_policy", "ask_for_ocr_token"}
         conflicting_policy_keys = sorted(reserved_policy_keys.intersection(preferences))
         if conflicting_policy_keys:
@@ -1580,6 +1655,8 @@ def _store_deliverable(data: dict[str, Any], stage: str, key: str, raw_path: Any
 def cmd_set_stage(args: argparse.Namespace) -> None:
     with state_lock(args.project_dir) as path:
         data = load_locked(path)
+        if args.stage in data["targets"]:
+            require_ready(data, args.stage)
         if args.stage not in data["targets"]:
             has_mutation = bool(
                 args.qa
@@ -1603,6 +1680,7 @@ def cmd_set_stage(args: argparse.Namespace) -> None:
             if warning not in item["warnings"]:
                 item["warnings"].append(warning)
         if args.selected_style is not None:
+            require_style_round(data)
             old_style = selected_style(data)
             item["selection"] = args.selected_style
             data["preferences"]["selected_style"] = args.selected_style
@@ -1613,6 +1691,10 @@ def cmd_set_stage(args: argparse.Namespace) -> None:
             authority_changed = _store_deliverable(data, args.stage, key, raw_path) or authority_changed
 
         requested_status = args.status
+        if (args.stage == "style-options" and requested_status in {"running", "waiting_user"}
+                and args.selected_style is None and data["run_mode"] != "continuous"):
+            item["selection"] = None
+            data["preferences"].pop("selected_style", None)
         guided_wait = (
             requested_status == "completed"
             and args.stage == "style-options"
@@ -1675,7 +1757,7 @@ def cmd_set_stage(args: argparse.Namespace) -> None:
         item["revision"] = int(item.get("revision", 0)) + 1
         if guided_wait:
             preferred = "paused"
-        elif requested_status == "completed" and data["run_mode"] == "stepwise":
+        elif requested_status == "completed" and request_review(data, args.stage):
             preferred = "paused"
         elif requested_status == "waiting_user":
             preferred = "paused"
@@ -1734,6 +1816,8 @@ def cmd_retarget(args: argparse.Namespace) -> None:
                 args.stop_after,
                 args.target,
                 args.mode,
+                args.pause_after,
+                args.clear_pauses,
                 args.deliverable,
                 args.add_deliverable,
                 args.remove_deliverable,
@@ -1769,9 +1853,14 @@ def cmd_retarget(args: argparse.Namespace) -> None:
         deliverable_set.update(args.add_deliverable or [])
         deliverable_set.difference_update(args.remove_deliverable or [])
         deliverables = canonical_deliverables(list(deliverable_set))
+        run_mode = args.mode or data["run_mode"]
+        pauses = [] if args.clear_pauses else args.pause_after
+        if pauses is None:
+            pauses = [s for s in data.get("pause_after", []) if s in targets and run_mode != "continuous"]
         if not args.target and (args.start_at or args.stop_after):
             quality = data["preferences"].setdefault("quality", DEFAULT_QUALITY)
-            targets = filter_targets(targets, quality, deliverables, (start_at, stop_after))
+            targets = filter_targets(targets, quality, deliverables, (start_at, stop_after, *pauses))
+        data["pause_after"] = review_points(run_mode, targets, pauses)
         validate_deliverable_route(deliverables, targets)
         data["start_at"] = start_at
         data["stop_after"] = stop_after
@@ -1959,6 +2048,9 @@ def cmd_resume(args: argparse.Namespace) -> None:
         data = load_locked(path)
         if data["run_status"] == "cancelled" and not args.force:
             raise SystemExit("Cancelled run requires resume --force")
+        if data["preferences"].get("brief_status") in OPEN_BRIEF:
+            raise SystemExit("The interview or brief needs a user answer; resume cannot supply it")
+        data.pop("pending_review", None)
         drift = detect_drift(data)
         for stage in data["targets"]:
             item = data["stages"][stage]
@@ -1978,7 +2070,7 @@ def cmd_resume(args: argparse.Namespace) -> None:
                     if errors:
                         item["status"] = "pending"
                         item["qa"] = "not_run"
-                elif args.force:
+                elif args.force and stage != "style-options":
                     item["status"] = "pending"
                     item["qa"] = "not_run"
         derive_run_state(data, "active")
@@ -2014,6 +2106,7 @@ def cmd_adopt(args: argparse.Namespace) -> None:
         data = load_locked(path)
         if args.stage not in data["targets"]:
             raise SystemExit(f"Stage {args.stage!r} is not a target; use retarget first")
+        require_ready(data, args.stage)
         inputs = parse_pairs(args.input, "--input")
         artifacts = parse_pairs(args.artifact, "--artifact")
         deliverable_artifacts = parse_pairs(args.deliverable, "--deliverable")
@@ -2047,6 +2140,7 @@ def cmd_adopt(args: argparse.Namespace) -> None:
             record.update({"stage": args.stage, "adopted": True})
             data["deliverable_artifacts"][key] = record
         if args.selected_style is not None:
+            require_style_round(data)
             item["selection"] = args.selected_style
             data["preferences"]["selected_style"] = args.selected_style
         if args.note:
@@ -2080,7 +2174,7 @@ def cmd_adopt(args: argparse.Namespace) -> None:
         elif args.qa:
             item["qa"] = args.qa
         item["revision"] = int(item.get("revision", 0)) + 1
-        preferred = "paused" if args.complete and data["run_mode"] == "stepwise" else "active"
+        preferred = "paused" if args.complete and request_review(data, args.stage) else "active"
         derive_run_state(data, preferred)
         rebuild_artifact_index(data)
         append_history(
@@ -2103,6 +2197,7 @@ def cmd_set_page(args: argparse.Namespace) -> None:
         data = load_locked(path)
         if args.stage not in data["targets"]:
             raise SystemExit(f"Stage {args.stage!r} is not a target; use retarget first")
+        require_ready(data, args.stage)
         stage_item = data["stages"][args.stage]
         page_id = str(args.page)
         page = stage_item["pages"].setdefault(
@@ -2197,6 +2292,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument("--start-at", choices=STAGES, default="brief")
     init.add_argument("--stop-after", choices=STAGES, default="qa-package")
+    init.add_argument("--pause-after", action="append", choices=STAGES, default=[],
+                      help="Additional intermediate review; repeat for multiple stops")
     init.add_argument("--target", action="append", choices=STAGES)
     init.add_argument("--deliverable", action="append", choices=DELIVERABLE_ROLES)
     init.add_argument("--force", action="store_true")
@@ -2255,6 +2352,9 @@ def build_parser() -> argparse.ArgumentParser:
     retarget.add_argument("--stop-after", choices=STAGES)
     retarget.add_argument("--target", action="append", choices=STAGES)
     retarget.add_argument("--mode", choices=sorted(MODES))
+    pauses = retarget.add_mutually_exclusive_group()
+    pauses.add_argument("--pause-after", action="append", choices=STAGES, help="Replace intermediate review points")
+    pauses.add_argument("--clear-pauses", action="store_true", help="Remove additional review points")
     retarget.add_argument(
         "--deliverable",
         action="append",

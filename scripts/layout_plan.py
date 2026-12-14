@@ -13,7 +13,53 @@ SPACE = {
 }
 
 
-def compile_pages(slides, whitespace, sample_id=None):
+def plan_preview(slides, anchor, preview_format="board", preview_ids=None):
+    """Select one shared set, in narrative order. Roles come from the reviewed outline."""
+    if preview_format not in ("board", "single"):
+        raise ValueError("preview_format must be board or single")
+    if anchor is None:
+        return None
+    ids = [s["id"] for s in slides]
+    size = 1 if preview_format == "single" else min(6, len(ids))
+    if preview_ids is not None:
+        if (not isinstance(preview_ids, list) or len(preview_ids) != size or
+                [sid for sid in ids if sid in preview_ids] != preview_ids or anchor not in preview_ids):
+            raise ValueError("preview_ids must be distinct, in outline order, include the anchor and match preview size")
+        chosen = preview_ids
+    else:
+        def role(slide):
+            return slide.get("preview_role") or slide.get("visual_type") or slide["layout"]["id"]
+
+        main = [s for s in slides if not s.get("appendix")]
+        pool = main if len(main) >= size else slides
+        selected = {anchor}
+        if size > 1:
+            selected.add(pool[0]["id"])
+        # Prefer complementary reading tasks, including late pages. Never infer claims from titles.
+        families = (("cover",), ("comparison", "pair", "pricing"), ("case", "example", "scene"),
+                    ("chart", "data-chart", "metrics", "table"), ("process", "timeline", "flow"))
+        for group in families:
+            if len(selected) >= size:
+                break
+            if not any(s["id"] in selected and role(s) in group for s in slides):
+                match = next((s for s in pool if role(s) in group), None)
+                if match:
+                    selected.add(match["id"])
+        used = {s["layout"]["id"] for s in slides if s["id"] in selected}
+        for s in sorted(pool, key=lambda s: bool(s.get("appendix"))):
+            if len(selected) < size and s["layout"]["id"] not in used:
+                selected.add(s["id"])
+                used.add(s["layout"]["id"])
+        for s in pool:
+            if len(selected) < size:
+                selected.add(s["id"])
+        chosen = [sid for sid in ids if sid in selected]
+    cols, rows, _ = grid(size)
+    return {"format": "board" if size > 1 else "single", "page_ids": chosen,
+            "columns": cols, "rows": rows}
+
+
+def compile_pages(slides, whitespace, sample_id=None, preview_format="board", preview_ids=None):
     if not isinstance(slides, list) or not slides or whitespace not in SPACE:
         raise ValueError("need the complete ordered outline and a valid whitespace setting")
     pages, layouts, seen = [], [], set()
@@ -43,7 +89,8 @@ def compile_pages(slides, whitespace, sample_id=None):
                       "whitespace": space})
     if sample_id is not None and sample_id not in seen:
         raise ValueError("preview id not in this outline")
-    return {"schema_version": 2, "layouts": layouts, "pages": pages, "whitespace": whitespace,
+    return {"schema_version": 4, "layouts": layouts, "pages": pages, "whitespace": whitespace,
+            "preview": plan_preview(slides, sample_id, preview_format, preview_ids),
             "comparison_content_id": sample_id}
 
 
@@ -53,7 +100,8 @@ def from_file(path, whitespace, sample_id):
     data = json.loads(raw)
     if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("status") == "draft":
         raise ValueError("expected reviewed outline schema_version 1")
-    plan = compile_pages(data.get("slides"), whitespace, sample_id)
+    plan = compile_pages(data.get("slides"), whitespace, sample_id,
+                         data.get("preview_format", "board"), data.get("preview_ids"))
     plan["outline"] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
     return plan
 
@@ -65,9 +113,12 @@ def check(plan, ledger=None):
     if not path.is_absolute() or (ledger and path.resolve() != Path(ledger).resolve()):
         raise ValueError("layout plan must bind the current absolute outline")
     expected = from_file(path, plan["whitespace"], plan["comparison_content_id"])
+    if plan.get("schema_version") in (1, 2, 3):
+        expected["schema_version"] = plan["schema_version"]
+        if plan["schema_version"] < 3:
+            expected.pop("preview")
     if plan.get("schema_version") == 1:
         # Verify old plans exactly, but never forward these design notes to imagegen.
-        expected["schema_version"] = 1
         for p in expected["pages"]:
             p["prompt"] = f"唯一视觉重心：{p['focus']}。{p['composition']}。{SPACE[p['whitespace']]}"
     if plan != expected:
@@ -105,10 +156,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("outline", type=Path)
     parser.add_argument("--whitespace", choices=SPACE, default="balanced")
-    parser.add_argument("--sample-id")
+    parser.add_argument("--sample-id", help="anchor included on every preview board; omit when skipping previews")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     plan = from_file(args.outline, args.whitespace, args.sample_id)
     with args.output.open("x", encoding="utf-8") as target:
         json.dump(plan, target, ensure_ascii=False, indent=2)
     print(f"{len(plan['pages'])} pages, {len(plan['layouts'])} layouts: " + ", ".join(plan["layouts"]))
+    if plan["preview"]:
+        print("Preview:", json.dumps(plan["preview"], ensure_ascii=False))

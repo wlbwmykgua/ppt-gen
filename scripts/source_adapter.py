@@ -24,7 +24,8 @@ from slide_roles import classify, title_for, P
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
-GOALS = ("auto", "report", "slides", "editable-deck", "speaker-notes", "revision")
+GOALS = ("auto", "report", "slides", "editable-deck", "speaker-notes", "revision",
+         "classroom-pack", "embed-fonts")
 POLICIES = ("auto", "faithful", "verify-update")
 SLIDE_RE = re.compile(r"ppt/slides/slide(\d+)\.xml$")
 NUMBER_RE = re.compile(r"(\d+)")
@@ -567,6 +568,12 @@ def parse_inputs(values: Iterable[str]) -> list[tuple[str, str]]:
 
 def recommend_route(records: list[dict[str, Any]], goal: str) -> dict[str, Any]:
     existing = [record for record in records if record.get("exists")]
+    if goal in {"classroom-pack", "embed-fonts"}:
+        if sum(r.get("kind") == "pptx-editable" for r in existing) != 1:
+            return {"entry_phase": "brief", "confidence": "low",
+                    "reason": "Confirm exactly one saved editable final PPTX before packaging."}
+        return {"entry_phase": "qa-package", "confidence": "high",
+                "reason": f"Use classroom_pack.py {'embed' if goal == 'embed-fonts' else 'build'} on the final PPTX."}
     kinds = {record.get("kind") for record in existing}
     roles = {record.get("semantic_role") for record in existing}
     if goal == "report":
@@ -619,7 +626,7 @@ def recommend_policy(records: list[dict[str, Any]], requested: str, goal: str) -
     if requested != "auto":
         return {"policy": requested, "reason": "Explicit command-line selection."}
     faithful_roles = {"outline", "template", "report", "visual-slides", "deck"}
-    if goal in {"editable-deck", "speaker-notes", "revision"}:
+    if goal in {"editable-deck", "speaker-notes", "revision", "classroom-pack", "embed-fonts"}:
         return {"policy": "faithful", "reason": "The goal operates on an existing content or visual authority."}
     if any(record.get("semantic_role") in faithful_roles for record in records if record.get("exists")):
         return {"policy": "faithful", "reason": "A report, outline, deck, template, or visual source should be preserved unless the user asks for updates."}

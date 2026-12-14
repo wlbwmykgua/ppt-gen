@@ -1,0 +1,5 @@
+# Byte-verified upstream assets: preserve original line endings on every OS.
+assets/fonts/*/*.ttf binary
+assets/fonts/*/OFL.txt -text whitespace=-blank-at-eol
+assets/icons/lucide/*.svg -text
+assets/icons/lucide/LICENSE -text

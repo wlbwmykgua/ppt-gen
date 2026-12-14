@@ -3,6 +3,7 @@ from pathlib import Path
 
 
 CLI_DELIVERABLE_ROLES = {
+    "classroom-pack": ("classroom-pack", "qa-package"),
     "report": ("report-docx", "report"),
     "outline": ("outline", "outline"),
     "style-options": ("style-options", "style-options"),

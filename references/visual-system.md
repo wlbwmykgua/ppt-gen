@@ -10,11 +10,21 @@ Read [workflow-options.md](workflow-options.md) and [design-directions.md](desig
 4. Run `brief_modes.py` again. Compile the annotated ledger, e.g. `python scripts/layout_plan.py /abs/slide-copy-ledger.json --sample-id voice --whitespace airy --output /abs/layout-plan.json`. Omit sample ID if previews are skipped. The script checks and binds the designer's decisions; it does **not** replace reading or assign roles by keyword. Give the user a short page → role → why summary, not an extra confirmation step.
 5. Save the compiled object verbatim in `layout_plan` on style-options and visual-system. If applicable, pass the same ledger to validation. A new ledger requires recompiling and reconsidering affected material; preserve original selections and files, version the derived records.
 
-## Generate comparable style previews
+## 选模板：一套风格一张多版式总览
 
-Prefer a representative **content** page that tests the dominant communication problem. For data-heavy decks prefer a challenging real page. For style-only selection, an identified excerpt is acceptable. Never compare unrelated content. Record comparison_content_id and exact copy. When no preview is requested, do not invent selections or paths.
+先按[方向库与风格边界](design-directions.md)筛选方向，结合大纲改写成短语传给 `--style`。各候选在 `style-options.json` 的 `parameters` 中记下 `direction`、`fit_pages`（代表页与难页 ID）及 `fit_reason`，便于复核与续做。向用户简述取舍，不让用户先从全库挑名字，不另设暂停。
 
-Use built-in `imagegen`, one call per candidate, on identical representative content. Vary the whole system—not only colors:
+`slide_prompts.py` 仅检查 `--style` 中的常见排除名称，不过滤正文。若被拦截，改用符合本稿的正向描述；仅当用户明确要求使用该风格才加 `--explicit-style`，自动完成不算授权。单独调用 `--preview` 漏传风格时脚本依据正文页已有角色和图表记录兜底；这不能代替通读全稿或用于重复生成多套方案。
+
+每次生成后，同时看总览外框和内页；若实际画面仍属于排除风格，即使提示词没提到也不展示、不打分、不自动选中。保留合格方向，仅替换不合格项，换一种表达手法再试，不靠改色凑数。选定后正稿保持同一方向。
+
+标准 A/B 两张，精品 A/B/C 三张。**一张图是一整套风格的预览，不是单页，也不是把多种风格拼在一张图里。** 先通读整稿，挑六张最能体现不同阅读任务的真实页面，例如封面、需求对比、案例、数据图表、流程和结论。按需替换：课堂可用概念、例题和推导；无数据或案例则用真实内容替代，不捏造数字、案例或成果。不要机械取前六页、六张封面或六张同构卡片。少于六页用全部，单页材料或明确要求单页比稿才做单页。仅有主题的风格探索也先整理一组注明为示意的短大纲，不拿一页代替整套。
+
+每个方向用相同页序、文案和证据。检查规划结果 `preview.page_ids`，必要时在简报及 ledger 顶层同步写 `preview_ids` 指定实际页 ID（依原序，含 `--sample-id` 锚点）；只有明确单页比稿设 `preview_format:"single"`。逐页可设 `preview_role`（如 case、comparison、chart）与 `preview_label`（如“用户案例”）。
+
+**缩小页面，不缩减内容。** 遮住总览标题和格外标签，单独打开任意一格，仍应能讲清该页。用所选页的完整上屏文案，不用旧 `preview_copy` 节选。对比页保留双方和同口径差异，案例页交代情境、行动与结果，功能页写清具体用途，定价页把各档价格和权益对应，图表页保留真实数值、单位、时期与限定（如目标而非实绩）。这些是按内容选用的判断标准，不是固定六页或补写事实的许可。封面、过渡和收束按原意留白。缺正文先回到授权的大纲环节补齐或换一张合适的整页，不把几枚图标当成内容。
+
+用下方 `--preview` 为每套生成一份短提示词，调用内置 `imagegen`，每套一次出一张 16:9 总览。六页时固定 3 列 × 2 行，每格为独立 16:9 幻灯片，加短编号说明，整张图可有主题标题和简洁的色彩字体说明。只规定总览结构，不指定各页内元素放哪里。参考图的题材、数据或配色不是其它项目的默认值。每套内部视觉统一、版式有别，套间至少改变两项：
 
 - palette and contrast;
 - Chinese typography and hierarchy;
@@ -24,7 +34,9 @@ Use built-in `imagegen`, one call per candidate, on identical representative con
 - chart styling and source footers;
 - ease of object-level reconstruction.
 
-Use real project titles and ledger-approved copy. Save exact prompts, prompt_sha256 and output hashes. Populate `style-options.json` after each candidate so a stop does not erase the decision context. Preview scores are reasoned assessments, not measured accuracy.
+1. 保留原始出图与提示词。放大逐格对照大纲：小字、脚注和图表必须清楚、无增删或串页。不能靠减少文案实现留白。若生图缺字、比例漂移或过密，保留合格视觉素材，用原文重新排版并重绘可核实图表，或重做有问题的部分。禁止拉伸、裁掉内容、截取相邻格或用理想坐标冒充实测。
+2. 在项目中保存独立预览 PNG，建议每张 1024×576，六格总览可用 3360×1890。优先把已校对的整页预览按原像素放入总览，编号说明、边框和阴影留在画框外。若原始总览已合格，可按实测边界无损导出单页。按[数据约定](data-contracts.md)登记每格的 ID、实际边界、单页路径和哈希。总览及各格都须满足 `宽×9 = 高×16`，逐格比对单页与总览像素，最后人工检查脱离总览能否读懂。像素一致不证明内容完整。
+3. 展示各方向实际总览图，按约定停下。单页是选样依据，不是正式成稿；不将整板或裁下的小图当成正式页。评分是判断，不是实测准确率。
 
 ## Score candidates in continuous mode
 
@@ -42,7 +54,7 @@ Choose the highest score; break ties with clearer hierarchy and simpler geometry
 
 Translate the selected candidate into `visual-system.json`. Bind its selected_id, absolute style-options path and file hash when used. Lock palette, type weights, geometry, margins, imagery, icons, charts and source convention. Set `layouts` to the plan's unique IDs in first-use order. Keep shared type, palette and alignment across page types, not identical geometry. Differentiate a design gesture from a repeated motif: no portrait on every slide just because the opener has one.
 
-In a template run, validate a distinct exact-16:9 specimen per role. Reuse a valid final-copy preview if it fits. When an overview is requested use e.g. for a two-role plan:
+In a template run, validate a distinct exact-16:9 specimen per role. This later full catalog is distinct from pre-selection boards. When a final catalog is requested use e.g. for a two-role plan:
 
 ```bash
 python scripts/compose_template_overview.py --visual-system /abs/visual-system.json \
@@ -52,33 +64,35 @@ python scripts/compose_template_overview.py --visual-system /abs/visual-system.j
 
 The composer owns the 1920×1080 canvas and integer 16:9 thumbnails, centers short final rows, and never invents a page. A request for a six-tile view can use six actual role specimens if applicable. Only for a classic-six request or an old package without layout_plan, use cover / section / narrative / comparison / data-chart / conclusion and six legacy `--slide label=path` inputs. No fake chart data; use a clearly labeled structural placeholder only for explicitly requested empty templates, never for real evidence.
 
-## Short prompts for previews, specimens and final slides
+## Short prompts for boards and individual slides
 
-Keep the design analysis internal. The real image request is **one short line + the exact on-screen outline for this page**. Avoid a placement recipe: no left/right instructions, coordinates, preset card counts, diagram-by-diagram directions or layout metadata unless the user or a required template explicitly constrains placement. Prefer a short art-direction phrase or an approved reference for continuity. Never send the entire report or visual-system JSON. Reconstruction of an existing image is a different task and still requires precise object/geometry instructions.
+“先看两套模板提示词，先别生图”是出图前的文字预览：按 `style-options` 规划并用 `--preview` 导出各方向 `preview.txt`，在对话中展示后暂停，不调用生图，不把文字当成已完成的选样，也不跑全稿 `--prompts-only`。若材料中带内部版本名，用 `preview_title` 写公开主题。精简的是设计指令，不是入选页的上屏文案。
+
+Keep the design analysis internal. For a board, use its short direction and one numbered outline line per tile. For a standalone specimen or final slide, use **one short line + the exact on-screen outline for this page**. Avoid a placement recipe: no left/right instructions, coordinates, preset card counts, diagram-by-diagram directions or layout metadata unless the user or a required template explicitly constrains placement. Prefer a short art-direction phrase or an approved reference for continuity. Never send the entire report or visual-system JSON. Reconstruction of an existing image is a different task and still requires precise object/geometry instructions.
 
 ```text
 设计一张16:9中文产品路演PPT内页，日系生活杂志插画风，多留白。只用以下文字：
-校园旧书交换的四个步骤
-登记：填写书名和书况
-查找：搜索想读的书
-预约：和同学商量交换时间
-交接：见面确认书况，完成交换
+导览的四项 AI 能力
+智能问答：解答参观路线和开放时间的问题
+语音助手：用一句话设置活动提醒
+图像分析：识别展品并介绍细节
+个性化推荐：根据兴趣和停留时间推荐路线
 ```
 
 Use the actual language, occasion, content and style, not this example as a universal theme. For a bare outline experiment omit the style. Compile from the latest reviewed ledger; the layout plan is an internal, hash-bound record, not the prompt. Example from the skill root:
 
 ```bash
-python scripts/slide_prompts.py /abs/layout-plan.json --sample-only --style "日系生活杂志插画风" --out-dir /abs/prompts/option-a
+python scripts/slide_prompts.py /abs/layout-plan.json --preview --style "日系生活杂志插画风" --out-dir /abs/prompts/option-a
 python scripts/slide_prompts.py /abs/layout-plan.json --style "日系生活杂志插画风" --out-dir /abs/prompts/final
 ```
 
-- Use a fresh output folder. For each preview direction use the same `--sample-id` from layout planning, `--sample-only` and a different short style; without that flag the script writes all pages, not all images. `--context` overrides language and occasion, e.g. “英文课堂汇报”. Only use files actually needed. Each TXT is the full request; index.json binds page IDs, exact bytes and outline. Record any actual retry prompt separately. Legacy plans are checked against their old hashes, not reused as instructions.
+- Use a fresh output folder. Use the same plan with `--preview` and a different short style per direction. Read `preview.txt`; `--sample-only` extracts only the anchor for a separate single-page test. With neither flag the script writes all page prompts. `--context` overrides language and occasion, e.g. “英文课堂汇报”. Only use files actually needed. Each TXT is the full request; index.json binds page IDs, exact bytes and outline. Record any actual retry prompt separately. Legacy plans are checked against their old hashes, not reused as instructions.
 - Put exact title, optional subtitle, body_copy, labels, chart_text/table_text, required_text and footer in display order. Use strings or lists of exact lines; supply units, denominators and caveats with the claims. Put any data needed for a displayed chart/table in verified plain-text rows as well as retaining the native data record internally. Set footer to an empty string if absent. Critical fields must already occur in that copy. Never add numbers from a chart file path, suggested examples, rationale, source IDs, speaker notes or a previous image. For a structural-only excerpt, review its real display copy before compiling; label the excerpt outside the image.
 - Check the resulting prompt against the actual approved text and style. Fix an overfull page at outline level with permission, not by silently dropping details. If showing prompts only, return them without calling imagegen. For production, use one built-in call per page; copy project-bound results into the project.
 
 ### Prompts without generating images
 
-For “只要逐页提示词”, use the existing `outline` phase and deliverable, including when starting from approved copy. Set `stop_after:"outline"`, `request_previews:false`; no preview selection, generation, OCR or image authorization is needed. Run `slide_prompts.py` as above with `--handout-only` instead of `--sample-only` to write only `prompts.md`. Register this as `--deliverable outline=/abs/prompts.md`. Verify state, then use `validate_delivery.py --outline /abs/prompts.md --prompts-only` plus the usual project state, slide-copy ledger, sources, claims and JSON report. This checks page-by-page copy without exposing private planning or speaking cues. Inspect the style line separately. For an actual narrative outline with prompts, keep purpose and speaker takeaways outside the prompt blocks; use ordinary outline QA, **not** `--prompts-only`.
+For “只要逐页提示词”, use the existing `outline` phase and deliverable, including when starting from approved copy. Set `stop_after:"outline"`, `request_previews:false`; no preview selection, generation, OCR or image authorization is needed. Run `slide_prompts.py` as above with `--handout-only` instead of `--preview` to write only `prompts.md`. Register this as `--deliverable outline=/abs/prompts.md`. Verify state, then use `validate_delivery.py --outline /abs/prompts.md --prompts-only` plus the usual project state, slide-copy ledger, sources, claims and JSON report. This checks page-by-page copy without exposing private planning or speaking cues. Inspect the style line separately. For an actual narrative outline with prompts, keep purpose and speaker takeaways outside the prompt blocks; use ordinary outline QA, **not** `--prompts-only`.
 
 ## Correct and register each page
 
