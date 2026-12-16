@@ -61,7 +61,8 @@ def design_token(visual, ledger):
             raise ValueError("style choice or layout plan mismatch")
         # Rebinding otherwise unchanged candidates must not invalidate unrelated pages.
         tokens["source_style_options_sha256"] = copy_hash({k:v for k,v in options.items() if k!="layout_plan"})
-    return copy_hash({"tokens":tokens, "whitespace":bound["whitespace"]})
+    return copy_hash({"tokens":tokens, "whitespace":bound["whitespace"],
+                      **{k:bound[k] for k in ("density", "scene") if k in bound}})
 
 
 def make_index(ledger: dict, visual: Path, manifest: dict, qa: Path) -> dict:

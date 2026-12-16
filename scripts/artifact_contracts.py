@@ -17,6 +17,19 @@ CLI_DELIVERABLE_ROLES = {
 }
 
 
+def needs_baseline(state, role):
+    """Don't re-author imported QA, conversion, notes-only work, or old projects."""
+    if not isinstance(state, dict):
+        return False
+    if role not in {"outline", "style-options", "template-overview", "image-pptx", "slide-images",
+                    "editable-pptx", "speaker-notes-docx", "ppt-notes"}:
+        return False
+    if "content-baseline" in (state.get("inputs") or {}):
+        return True
+    return bool(state.get("content_review_version") == 1 and
+                {"outline", "style-options", "template", "image-deck"}.intersection(state.get("targets") or []))
+
+
 def matching_import(state: dict, artifact: dict) -> bool:
     """Only an explicitly typed QA input may stand in for a producing stage."""
     if not isinstance(state.get("targets"), list) or "qa-package" not in state["targets"]:

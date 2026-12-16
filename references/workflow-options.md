@@ -20,9 +20,26 @@
 
 ### 原稿去向与多版比较
 
+先按 [内容复核](content-review.md) 锁定必讲点。`brief_modes.py` 的 `story_review` 同时建议多类专项检查；按真实内容复核，不依赖关键词代替判断。每页回答一个问题，不代表每一页的标题都要写成问题。
+
 针对一份有页序的原 PPT 或逐页大纲，在简报顶层写 `source_page_count`，每页填 `source_pages:[2,5]`（原始页码，从 1 开始）和 `purpose`，备查另标 `appendix:true`。沿用未换义页面的稳定 ID。新页无原页时给空数组和 `addition_reason`，仍需可追溯的证据或非论证理由。只有获准舍弃的页才列顶层 `omitted_pages:{"4":"与原 P3 完全重复，已确认删除"}`。用 `brief_modes.py` 核对原页去向；报告和多来源按来源 ID、章节及定位追溯，不套单稿页码。页码齐全不等于事实覆盖，逐项复核必讲观点、出处、数据和限定词。
 
 只做用户要的版本。要求比较时，用独立目录从同一原稿分别编排，给出各版主线、主讲/备查页数、原页→新页去向、关键取舍和建议场景。对比大纲不自动生图。选定或更改版本后同步页码、引用、claim 对应关系、讲稿与时间；重新分析版式和派生短提示词，按实际内容差异决定能否复用图片。
+
+## 课堂内页的信息密度
+
+课堂汇报、论文讲解和项目答辩默认用**详解型**。无需单独问档位。精简型（`light`）突出一个观点和必要依据；均衡型（`standard`，一般分享、路演默认）给观点、证据和简短解释；详解型（`rich`）让同学能跟着证据推出结论。旧版 `reading` 仍用于指定的书面阅读稿。制作档位 `quality` 不决定信息量。
+
+收到追问时更新结构化选项，不只追加到 brief。例如“精简一点，多留白”改为 `options.density=light`、`options.whitespace=airy`；若只说“留白多”，不改变密度。授权改文案时先修订大纲，再重新规划；脚本不会擅自增删上屏文字。
+
+在**编写或获准优化大纲时**，先问“只看这一页，听众能解释为什么吗？”把能改变理解的一步写进上屏文案，不只留给讲稿。例如：
+
+- 调研：同口径的数据、分母和抽样局限；有依据时再提改进方案。
+- 演算：条件、关键中间量和结果，选一个临界值或变化情境验算。
+- 技术：最小可复现的输入、关键代码或步骤、输出及易错原因。
+- 答辩：在同一约束下比较备选方案，说明取舍；有依据时再问条件变化会怎样。
+
+按内容选用，不逐页套表、不以字数为目标。只用可追溯的材料或能复算的推导，未获准不加模拟数据。原稿锁定、忠实转换、仅改版式时不得据此改写。封面、过渡和收尾可以简洁。投影看不清时先减装饰、合并重复说明；需拆页或移走证据时先确认权限。
 
 ## 可执行的计划
 
@@ -39,8 +56,9 @@
 
 - `scene`: course / pitch / research / analysis / portrait / work / general。可省略自动建议。
 - `quality`: quick / standard / premium，与 guided / stepwise / continuous 独立。默认快速不试样、标准比较两套、精品三套；顶层 `preview_count` 可指定 2 或 3，`stop_after:"style-options"` 只看候选总览。每套一张图，同一组代表页。`sample_id` 是必含页，默认最难页，不代表只看这一页。详见 [选样](visual-system.md)。已有定稿、忠实还原设置 fixed_design / reconstruction，明确 request_previews、request_overview 时覆盖默认。将实际阶段传给 init --target 或 retarget --target；不要无条件从头跑。
-- `whitespace`: airy 留白多、balanced 均衡（默认）、compact 紧凑；与下方 density 独立，可逐页说明例外。新设计先读完整大纲并标注每页 layout，见 [visual-system.md](visual-system.md)。`layout_ids` 是全稿版式，`layouts` 仅是计划另做的样板数量，不是总页数。awaiting-outline / needs-layout-review 不能开图；明确旧六版时才设 legacy_six。
-- `density`: light 口头演讲、standard 日常、rich 课程/分析默认（增加证据与例子）、reading 书面阅读。投屏先看最密页的可读性；把细节移至讲稿或附录，禁止靠不断缩小字号塞满页面。
+- `density` 按上方三档解析，课程、学术和数据分析默认 rich。用户明确说“精简一点”“均衡型”“详解型”时，分别写入 `options.density` 为 light、standard、rich；不要让“标准制作模式”覆盖密度。改稿权限仍由 outline_mode 决定。
+- `whitespace`: airy 留白多、balanced 均衡、compact 紧凑。新设计的课程和学术详解默认 compact，其他默认 balanced。允许独立指定，如“课堂汇报，多留白”用 rich + airy。将规划结果的 `scene`、`options.density`、`options.whitespace` 写进审核版 ledger，再按需用各页 `layout.whitespace` 覆盖。沿用用户明确选择及已启用的偏好，不把旧默认值当作新选择。
+- 新设计先读完整大纲并标注每页 layout，见 [visual-system.md](visual-system.md)。`layout_ids` 是全稿版式，`layouts` 仅是计划另做的样板数量，不是总页数。awaiting-outline / needs-layout-review 不能开图；明确旧六版时才设 legacy_six。
 - `fidelity`: faithful 保持原图、文案及信息顺序，仅修复重建缺陷；polish 允许字号、对齐和留白调整；redesign 按内容重组。后两种需有相应授权，不能借此更新事实。原生页保留，混合页先核实哪些区域需重建。
 - 把以上选择用 project_state.py record --preference 保存到项目。跨项目仅在用户明确要求保存时，给 `brief_modes.py` 一个仅含白名单偏好的 JSON，使用 `--save-profile-with-consent` 写入用户配置目录 .config/ppt-gen/preferences.json（新建，不覆盖）。除 quality、density、whitespace、fidelity 外可保存 language=zh|en|source、preferred_format=editable|image|ask、teacher_review=on|off。不得保存文档、题目、姓名、账号或隐私授权。仅按用户约定启用 `--use-profile`；本次要求和原稿约束优先；格式偏好不能增加交付范围。配置不随 skill 发送。
 
@@ -50,7 +68,7 @@
 
 按叙事段落连续分人，按估读时长再平衡；每页写 speaker、可直接说的 script、操作 cue、换人 transition、可跳过句 cut。演示页附 demo_fallback，给断网时可直接讲的结论。讲稿首页列分工和时间，答辩备选与跳过提示不计入口播；正文转场计时一次。改页序后复核人名、总长、页码和交接语。
 
-课程/答辩默认做一次内部教师审稿：依次问“评分点在哪里体现？最强反例？数字口径、成本、样本或因果能否自洽？”。给最关键的 2–4 个问题写出 1 句回答、支持页及来源；证据不足明确待核实，不能把假设改成事实。需要讲稿时放在文末备答区，不额外出文件；仅忠实转换时不要把备答或观点写入原稿。
+课程、论文、答辩默认做一次内部教师审稿：依次问“评分点在哪里体现？最强反例？数字口径、成本、样本或因果能否自洽？”。给最关键的 2–4 个问题写出 1 句回答、支持页及来源；证据不足明确待核实，不能把假设改成事实。需要讲稿时各页 `defense` 放在对应页口播之后，分开标注，文末可做索引，不额外出文件；仅忠实转换时不要把备答或观点写入原稿。
 
 ## 交付清单
 

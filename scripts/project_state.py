@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
-from artifact_contracts import CLI_DELIVERABLE_ROLES
+from artifact_contracts import CLI_DELIVERABLE_ROLES, needs_baseline
 from brief_modes import DEFAULT_QUALITY, OPTIONS, OUTLINE_MODES, filter_targets
 from speech_timing import number as timing_number
 from file_lock import exclusive_lock
@@ -678,6 +678,8 @@ def stage_completion_errors(data: dict[str, Any], stage: str) -> list[str]:
         for role in [*declared_roles, *imported_roles]:
             contract_version = accepted_payload.get("validation_contract_version", 1) if isinstance(accepted_payload, dict) else 2
             required = required_qa_roles(role, contract_version)
+            if needs_baseline(data, role):
+                required.update({"content-baseline", "slide-copy-ledger"})
             missing = sorted(required - accepted_roles)
             if missing:
                 errors.append(f"final qa-report for {role!r} is missing required artifact roles: {missing}")
@@ -1394,6 +1396,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         data: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "qa_contract_version": 1,
+            "content_review_version": 1,
             "state_revision": 0,
             "project_name": args.name or project.name,
             "project_dir": str(project),

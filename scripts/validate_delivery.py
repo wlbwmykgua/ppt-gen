@@ -29,7 +29,8 @@ from typing import Any, Iterable, Sequence
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from artifact_contracts import CLI_DELIVERABLE_ROLES, matching_import
+from artifact_contracts import CLI_DELIVERABLE_ROLES, matching_import, needs_baseline
+import content_review
 import layout_plan
 import slide_prompts
 from local_runtime import configure_cache, recognize_image, render_pages
@@ -108,6 +109,7 @@ OBSERVED_TEXT_FIELDS = (
     "observed_title",
 )
 NOTE_TEXT_FIELDS = (
+    "defense",
     "required_text",
     "speaker",
     "cut",
@@ -1648,6 +1650,10 @@ def compare_image_manifest_copy(
                 f"slide manifest page {index} critical_fields mismatch: missing={missing_critical}, extra={extra_critical}",
             )
         required_body = entry_text(copy_entry, ("body_copy", "body", "copy", "footer", "source_footer"))
+        if "point_ids" in copy_entry:
+            if manifest_entry.get("id") != copy_entry.get("id"):
+                add(result, "errors", f"slide image page {index} has a different stable ID")
+            required_body.extend(entry_text(copy_entry, ("subtitle", "required_text", "labels", "chart_text", "table_text")))
         observed = "\n".join(entry_text(manifest_entry, OBSERVED_TEXT_FIELDS))
         attested = manifest_entry.get("text_verified") is True or manifest_entry.get("copy_ledger_match") is True
         if attested:
@@ -2623,7 +2629,8 @@ def validate_text_outline(path: Path, result: dict[str, Any]) -> str | None:
             if entries is not None:
                 validate_ledger_contract(data, entries, "slide-copy ledger", result)
                 return "\n".join(
-                    "\n".join(entry_text(entry, SLIDE_TEXT_FIELDS)) for entry in entries
+                    "\n".join(entry_text(entry, (*SLIDE_TEXT_FIELDS, "purpose", "speaker_takeaway")))
+                    for entry in entries
                 )
     else:
         add(result, "errors", f"outline format {path.suffix or '(none)'} is unsupported for deterministic reconciliation")
@@ -2681,7 +2688,7 @@ def validate_visual_generation_provenance(
         add(result, "errors", f"{label} generation_provenance.uploaded must be false")
 
 
-def check_preview_board(plan, candidate, image_path, prompt_path):
+def check_preview_board(plan, candidate, image_path, prompt_path, *, pending=False):
     """Check declared thumbnail frames against the board; semantics still need visual review."""
     spec = plan["preview"]
     tiles = candidate.get("preview_tiles")
@@ -2692,9 +2699,10 @@ def check_preview_board(plan, candidate, image_path, prompt_path):
     legacy = (plan["schema_version"] == 3 and bool(actual) and
               actual[0].endswith(slide_prompts.board_instructions(spec, legacy=True)))
     deck = json.loads(Path(plan["outline"]["path"]).read_bytes())
+    hybrid = plan["schema_version"] == 5
     if (not actual or "PPT模板总览图" not in actual[0] or
-            not actual[0].endswith(slide_prompts.board_instructions(spec, legacy=legacy)) or
-            actual[1:] != slide_prompts.board_lines(deck, spec, legacy=legacy)):
+            not actual[0].endswith(slide_prompts.board_instructions(spec, legacy=legacy, hybrid=hybrid)) or
+            actual[1:] != slide_prompts.board_lines(deck, spec, legacy=legacy, hybrid=hybrid)):
         raise ValueError("board prompt does not match the planned grid and approved outline")
     cols, rows = spec["columns"], spec["rows"]
     pixels = set()
@@ -2727,9 +2735,14 @@ def check_preview_board(plan, candidate, image_path, prompt_path):
                 if decode_image_path(path)[:3] != _decoded_image(frame)[:3]:
                     raise ValueError(f"preview tile size or pixels differ from board: {tile['id']}")
             thumb = frame.convert("RGB").resize((96, 54))
-            if max(hi-lo for lo, hi in thumb.getextrema()) < 8 or thumb.tobytes() in pixels:
+            if not pending and (max(hi-lo for lo, hi in thumb.getextrema()) < 8 or thumb.tobytes() in pixels):
                 raise ValueError("blank or repeated thumbnail on the preview board")
             pixels.add(thumb.tobytes())
+    if not pending and (hybrid or "preview_review" in candidate or candidate.get("rebuild_history")):
+        from preview_review import repair_ids
+        failed = repair_ids(plan, candidate)
+        if failed:
+            raise ValueError(f"repair these preview pages and review again: {', '.join(failed)}")
 
 
 def validate_style_options(
@@ -3933,6 +3946,59 @@ def required_absolute_file(
     return path
 
 
+def _revision_sources(
+    data: dict[str, Any], original_count: int, revised_count: int
+) -> dict[int, tuple[int, ...]]:
+    """Bind each final slot to zero or more original slots, before any indexing."""
+    if data.get("additional_pages") not in (None, []):
+        raise ValueError("merge additional_pages into pages and supply a schema_version: 2 slide_map")
+    version = data.get("schema_version")
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("requires schema_version: 1 or 2")
+    if version == 1:
+        if original_count != revised_count or any(k in data for k in ("slide_map", "original_ids", "deleted")):
+            raise ValueError("structural changes require schema_version: 2 with original_ids and slide_map")
+        return {i: (i,) for i in range(1, revised_count + 1)}
+
+    def valid_id(value: Any) -> bool:
+        return isinstance(value, str) and bool(value) and value == value.strip()
+
+    ids, rows = data.get("original_ids"), data.get("slide_map")
+    if not isinstance(ids, list) or len(ids) != original_count or not all(map(valid_id, ids)) or len(set(ids)) != len(ids):
+        raise ValueError("original_ids must identify each original slide exactly once in order")
+    if not isinstance(rows, list) or len(rows) != revised_count:
+        raise ValueError("slide_map must cover each revised slide in order")
+    slots = {key: i for i, key in enumerate(ids, 1)}
+    seen: set[str] = set()
+    usage: Counter[str] = Counter()
+    mapping = {}
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or not valid_id(row.get("id")) or row["id"] in seen:
+            raise ValueError(f"slide_map page {i} requires a unique stable id")
+        seen.add(row["id"])
+        sources = row.get("from")
+        if (not isinstance(sources, list) or not all(valid_id(k) and k in slots for k in sources)
+                or len(set(sources)) != len(sources)):
+            raise ValueError(f"slide_map page {i} from must list distinct original IDs (empty for insertions)")
+        if row["id"] in slots and row["id"] not in sources:
+            raise ValueError(f"slide_map page {i} reassigns an unrelated original ID")
+        mapping[i] = tuple(slots[key] for key in sources)
+        usage.update(sources)
+    for i, row in enumerate(rows, 1):
+        sources = row["from"]
+        if len(sources) == 1 and usage[sources[0]] == 1 and row["id"] != sources[0]:
+            raise ValueError(f"slide_map page {i} must preserve its one-to-one original ID")
+    deleted = data.get("deleted", {})
+    if (not isinstance(deleted, dict) or set(deleted) != set(ids) - set(usage)
+            or not all(isinstance(reason, str) and reason.strip() for reason in deleted.values())):
+        raise ValueError("deleted must give an approved reason for exactly the unused original IDs")
+    if original_count != revised_count or any(old != (i,) for i, old in mapping.items()):
+        reason = data.get("change_reason")
+        if data.get("allow_structure_change") is not True or not isinstance(reason, str) or not reason.strip():
+            raise ValueError("structural changes require allow_structure_change=true and change_reason")
+    return mapping
+
+
 def validate_revision_checkpoints(
     path: Path,
     original_path: Path,
@@ -3941,13 +4007,11 @@ def validate_revision_checkpoints(
     revised_info: PptxInfo | None,
     claim_data: dict[str, Any] | None,
     result: dict[str, Any],
-) -> None:
+) -> tuple[dict[str, Any], dict[int, tuple[int, ...]], list[str], list[str]] | None:
     resolved = path.expanduser().resolve()
     data = parse_json_file(resolved, "revision-checkpoints", result)
     if not isinstance(data, dict):
         return
-    if data.get("schema_version") != 1:
-        add(result, "errors", "revision-checkpoints requires schema_version: 1")
     if original_path == revised_path:
         add(result, "errors", "deck revision must preserve the original at a different path")
     original_hash = sha256_file(original_path) if original_path.is_file() else ""
@@ -3976,10 +4040,28 @@ def validate_revision_checkpoints(
     if original_count != revised_count and data.get("allow_slide_count_change") is not True:
         add(result, "errors", f"deck revision changed slide count {original_count}->{revised_count} without explicit approval")
 
-    pages = data.get("pages") or data.get("checkpoints")
-    if not isinstance(pages, list) or not pages:
-        add(result, "errors", "revision-checkpoints requires a nonempty pages array")
-        pages = []
+    try:
+        sources = _revision_sources(data, original_count, revised_count)
+    except ValueError as exc:
+        add(result, "errors", f"revision-checkpoints {exc}")
+        return
+    mapped = data["schema_version"] == 2
+    usage = Counter(i for old in sources.values() for i in old)
+    composed = {i for i, old in sources.items() if len(old) != 1 or usage[old[0]] > 1}
+    structural = original_count != revised_count or any(old != (i,) for i, old in sources.items())
+
+    def valid_target(item: dict[str, Any], page: int | None) -> bool:
+        if type(page) is not int or page not in sources:
+            return False
+        return not mapped or (
+            type(item.get("page")) is int and item["page"] == page
+            and item.get("slide_id") == data["slide_map"][page - 1]["id"]
+        )
+
+    pages = data.get("pages", data.get("checkpoints"))
+    if not isinstance(pages, list) or (not pages and not structural):
+        add(result, "errors", "revision-checkpoints requires a pages array (nonempty unless structural)")
+        return
     changed_pages: set[int] = set()
     revision_evidence_paths: set[Path] = set()
     checkpoint_evidence_by_page: dict[int, list[Path]] = {}
@@ -3995,8 +4077,8 @@ def validate_revision_checkpoints(
             add(result, "errors", f"revision checkpoint {index} is not an object")
             continue
         page = entry_page_number(checkpoint)
-        if page is None or page < 1 or page > revised_count:
-            add(result, "errors", f"revision checkpoint {index} has invalid page {page!r}")
+        if not valid_target(checkpoint, page):
+            add(result, "errors", f"revision checkpoint {index} has invalid page {page!r} or slide_id")
             continue
         changed_pages.add(page)
         checkpoint_id = checkpoint.get("id")
@@ -4059,7 +4141,11 @@ def validate_revision_checkpoints(
                     f"revision checkpoint page {page} does not contain claim {claim_id} evidence: {missing_claim_text or '[missing]'}",
                 )
         change_type = normalize_text(checkpoint.get("change_type") or "text").casefold()
-        if change_type not in {"text", "visual", "geometry", "media"}:
+        if page in composed:
+            if change_type != "composition":
+                add(result, "errors", f"revision checkpoint page {page} requires change_type: composition")
+                continue
+        elif change_type not in {"text", "visual", "geometry", "media"}:
             add(
                 result,
                 "errors",
@@ -4069,8 +4155,14 @@ def validate_revision_checkpoints(
         expected_after = checkpoint.get("expected_after") or checkpoint.get("new_value")
         if expected_after is None:
             add(result, "errors", f"revision checkpoint page {page} requires expected_after/new_value for machine reconciliation")
+        elif change_type == "composition":
+            expected_values = flatten_text_values(expected_after)
+            if not expected_values or not all(text_contains(revised_page_text, value) for value in expected_values):
+                add(result, "errors", f"revision composition page {page} expected_after must match revised on-slide text")
+            if checkpoint.get("after_slide_fingerprint") != revised_info.slides[page - 1].semantic_fingerprint:
+                add(result, "errors", f"revision composition page {page} after slide fingerprint is missing or mismatched")
         elif change_type == "text":
-            original_slide = original_info.slides[page - 1]
+            original_slide = original_info.slides[sources[page][0] - 1]
             revised_slide = revised_info.slides[page - 1]
             normalized_object_id = normalize_text(object_id)
             object_key = normalized_object_id
@@ -4108,7 +4200,7 @@ def validate_revision_checkpoints(
         else:
             if not flatten_text_values(expected_after):
                 add(result, "errors", f"revision checkpoint page {page} requires a visual expected_after description")
-            original_slide = original_info.slides[page - 1]
+            original_slide = original_info.slides[sources[page][0] - 1]
             revised_slide = revised_info.slides[page - 1]
             before_fingerprint = checkpoint.get("before_slide_fingerprint") or checkpoint.get("before_fingerprint")
             after_fingerprint = checkpoint.get("after_slide_fingerprint") or checkpoint.get("after_fingerprint")
@@ -4150,15 +4242,16 @@ def validate_revision_checkpoints(
         if not isinstance(critical, list):
             add(result, "errors", f"revision checkpoint page {page} unchanged_critical_fields must be an array")
             critical = []
-        if page <= original_count:
-            original_text = original_info.slides[page - 1].visible_text
-            revised_text = revised_info.slides[page - 1].visible_text
-            for field_value in critical:
-                if not text_contains_exact_field(original_text, str(field_value)) or not text_contains_exact_field(
-                    revised_text, str(field_value)
-                ):
-                    add(result, "errors", f"revision page {page} did not preserve critical field {field_value!r}")
+        for field_value in critical:
+            if not any(text_contains_exact_field(original_info.slides[i - 1].visible_text, str(field_value))
+                       for i in sources[page]) or not text_contains_exact_field(revised_page_text, str(field_value)):
+                add(result, "errors", f"revision page {page} did not preserve critical field {field_value!r}")
 
+    if composed - changed_pages:
+        add(result, "errors", f"revision missing composition checkpoints for pages {sorted(composed - changed_pages)}")
+    checked_unchanged: set[int] = set()
+    unchanged_evidence: dict[int, list[Path]] = {}
+    note_edits: dict[int, str] = {}
     unchanged_checks = data.get("unchanged_checks", [])
     if not isinstance(unchanged_checks, list):
         add(result, "errors", "revision-checkpoints unchanged_checks must be an array")
@@ -4169,10 +4262,17 @@ def validate_revision_checkpoints(
             continue
         page = entry_page_number(check)
         fields = check.get("fields")
-        if page is None or not 1 <= page <= min(original_count, revised_count):
-            add(result, "errors", f"revision unchanged_check {index} has invalid page {page!r}")
+        if not valid_target(check, page) or page in composed:
+            add(result, "errors", f"revision unchanged_check {index} has invalid page {page!r} or slide_id")
             continue
-        if not isinstance(fields, list) or not fields:
+        checked_unchanged.add(page)
+        if mapped and check.get("notes_changed") is True:
+            if not isinstance(check.get("expected_notes"), str) or page in note_edits or page in changed_pages:
+                add(result, "errors", f"revision unchanged_check page {page} requires one notes-only edit with expected_notes")
+            else:
+                note_edits[page] = check["expected_notes"]
+        original_text = original_info.slides[sources[page][0] - 1].visible_text
+        if not isinstance(fields, list) or (not fields and (not mapped or normalize_text(original_text))):
             add(result, "errors", f"revision unchanged_check page {page} requires fields")
             fields = []
         if check.get("status") != "passed":
@@ -4182,18 +4282,23 @@ def validate_revision_checkpoints(
             add(result, "errors", f"revision unchanged_check page {page} requires evidence")
         else:
             for evidence_index, item in enumerate(evidence, 1):
-                validate_bound_evidence_file(
+                evidence_path = validate_bound_evidence_file(
                     item,
                     resolved.parent,
                     f"revision unchanged_check page {page} evidence {evidence_index}",
                     result,
                 )
+                if mapped and evidence_path is not None and evidence_path.suffix.lower() in IMAGE_EXTENSIONS:
+                    unchanged_evidence.setdefault(page, []).append(evidence_path)
         for field_value in fields:
-            if not text_contains_exact_field(original_info.slides[page - 1].visible_text, str(field_value)) or not text_contains_exact_field(
+            if not text_contains_exact_field(original_text, str(field_value)) or not text_contains_exact_field(
                 revised_info.slides[page - 1].visible_text, str(field_value)
             ):
                 add(result, "errors", f"revision unchanged_check page {page} did not preserve {field_value!r}")
-    if original_count > len(changed_pages) and not unchanged_checks:
+    outside = set(sources) - changed_pages - checked_unchanged
+    if mapped and outside:
+        add(result, "errors", f"revision missing unchanged_checks for pages {sorted(outside)}")
+    elif not mapped and original_count > len(changed_pages) and not unchanged_checks:
         add(result, "errors", "revision-checkpoints requires unchanged_checks for pages outside the requested edit scope")
 
     contact_sheet_path = validate_bound_evidence_file(
@@ -4210,12 +4315,28 @@ def validate_revision_checkpoints(
     revised_render_pages = independently_render_artifact_pages(revised_path, result, "deck-revision revised")
     if original_render_pages is None or revised_render_pages is None:
         add(result, "errors", "deck-revision could not independently render original and revised decks")
+    elif len(original_render_pages) != original_count or len(revised_render_pages) != revised_count:
+        add(result, "errors", "deck-revision independent render page counts do not match original and revised decks")
     else:
-        for page in sorted(changed_pages):
-            required = [original_render_pages[page - 1], revised_render_pages[page - 1]]
+        # A split, merge or insertion has no unique before slot. The contact
+        # sheet covers all originals; demand the exact new slide in full.
+        # Mapped preserved slides must also carry the correct final render,
+        # not a generic "passed" file from some other slot.
+        exact = {page: checkpoint_evidence_by_page.get(page, []) for page in composed}
+        if mapped:
+            exact.update({page: unchanged_evidence.get(page, []) for page in checked_unchanged})
+        for page, candidates in exact.items():
+            try:
+                pixels = decode_image_path(revised_render_pages[page - 1])[2]
+                if not any(decode_image_path(item)[2] == pixels for item in candidates):
+                    add(result, "errors", f"revision page {page} evidence must match the independent revised render exactly")
+            except Exception as exc:
+                add(result, "errors", f"revision page {page} independent evidence comparison failed: {exc}")
+        for page in sorted(changed_pages - composed):
             page_evidence = checkpoint_evidence_by_page.get(page, [])
             if not page_evidence:
                 continue
+            required = [original_render_pages[sources[page][0] - 1], revised_render_pages[page - 1]]
             matched_pair = False
             for candidate in page_evidence:
                 before_match = False
@@ -4260,16 +4381,40 @@ def validate_revision_checkpoints(
 
     original_notes = embedded_notes_texts(original_path, result, "original_pptx notes audit") or []
     revised_notes = embedded_notes_texts(revised_path, result, "revised_pptx notes audit") or []
+    if len(original_notes) != original_count or len(revised_notes) != revised_count:
+        add(result, "errors", "revision notes inventory does not match slide counts")
+    if mapped:
+        note_by_text: dict[str, list[int]] = {}
+        for i, note in enumerate(revised_notes, 1):
+            if compact_text(note):
+                note_by_text.setdefault(compact_text(note), []).append(i)
+        for duplicates in note_by_text.values():
+            if len(duplicates) > 1:
+                add(result, "warnings", f"revision pages {duplicates} repeat speaker notes; check copied slides and transitions")
     checkpoints_by_page: dict[int, list[dict[str, Any]]] = {}
     for checkpoint in pages:
         if isinstance(checkpoint, dict):
             page_number = entry_page_number(checkpoint)
             if page_number is not None:
                 checkpoints_by_page.setdefault(page_number, []).append(checkpoint)
-    for page in range(1, min(original_count, revised_count) + 1):
+    for page, old in sources.items():
         page_checkpoints = checkpoints_by_page.get(page, [])
-        original_slide = original_info.slides[page - 1]
         revised_slide = revised_info.slides[page - 1]
+        notes_changed = any(checkpoint.get("notes_changed") is True for checkpoint in page_checkpoints)
+        if page in note_edits and page <= len(revised_notes):
+            if compact_text(note_edits[page]) != compact_text(revised_notes[page - 1]):
+                add(result, "errors", f"revision page {page} speaker notes do not match expected_notes")
+        elif not notes_changed and page <= len(revised_notes):
+            before = [compact_text(original_notes[i - 1]) for i in old if i <= len(original_notes)]
+            after = compact_text(revised_notes[page - 1])
+            if (page in composed and (any(before) or after)) or (page not in composed and before != [after]):
+                add(result, "errors", f"revision page {page} changed speaker notes without notes_changed=true")
+        if page in composed:
+            if (any(compact_text(original_info.slides[i - 1].title) != compact_text(revised_slide.title) for i in old)
+                    and not any(cp.get("title_changed") is True for cp in page_checkpoints)):
+                add(result, "errors", f"revision page {page} changed its title without title_changed=true")
+            continue
+        original_slide = original_info.slides[old[0] - 1]
         if not page_checkpoints:
             if compact_text(original_slide.visible_text) != compact_text(revised_slide.visible_text):
                 add(result, "errors", f"unrequested page {page} native visible text changed")
@@ -4283,10 +4428,6 @@ def validate_revision_checkpoints(
             for checkpoint in page_checkpoints
         ) and compact_text(original_slide.title) != compact_text(revised_slide.title):
             add(result, "errors", f"revision page {page} changed its title without title_changed=true")
-        notes_changed = any(checkpoint.get("notes_changed") is True for checkpoint in page_checkpoints)
-        if page <= len(original_notes) and page <= len(revised_notes) and not notes_changed:
-            if compact_text(original_notes[page - 1]) != compact_text(revised_notes[page - 1]):
-                add(result, "errors", f"revision page {page} changed speaker notes without notes_changed=true")
     if original_info.global_fingerprint != revised_info.global_fingerprint:
         allow_global = data.get("allow_global_changes") is True or data.get("allow_global_change") is True
         if not allow_global:
@@ -4301,6 +4442,11 @@ def validate_revision_checkpoints(
     if data.get("status") not in {None, "passed"}:
         add(result, "errors", "revision-checkpoints overall status must be 'passed'")
     result["metrics"]["revision_checkpoint_pages"] = sorted(changed_pages)
+    if mapped:
+        result["metrics"]["revision_unchanged_pages"] = sorted(checked_unchanged - changed_pages)
+        result["metrics"]["revision_slide_map"] = data["slide_map"]
+        result["metrics"]["revision_deleted_ids"] = sorted(data.get("deleted", {}))
+    return data, sources, original_notes, revised_notes
 
 
 def compare_counts(counts: dict[str, int | None], expected: int | None, result: dict[str, Any]) -> None:
@@ -4543,6 +4689,68 @@ def sha256_directory(path: Path) -> str:
     return digest.hexdigest()
 
 
+def revised_content(revision, original, revised, result):
+    changes, sources, old_notes, new_notes = revision
+    if len(old_notes) != len(original.slides) or len(new_notes) != len(revised.slides):
+        raise ValueError("cannot review incomplete notes inventory")
+    mapped = changes.get("schema_version") == 2
+    previous, slides = [], []
+    for page, slide in enumerate(revised.slides, 1):
+        refs = sources[page]
+        if len(refs) == 1:
+            i = refs[0] - 1
+            previous.append((original.slides[i].visible_text, slide.visible_text, old_notes[i]))
+        else:
+            previous.append(None)
+        if mapped:
+            row = changes["slide_map"][page-1]
+            slides.append({**row, "title": slide.title, "body_copy": [slide.visible_text]})
+    result["warnings"].extend(content_review.note_alerts(
+        [s.title for s in revised.slides], new_notes, previous, duplicates=not mapped))
+    return {**changes, "slides": slides}, new_notes
+
+
+def validate_outline_content(args, state, sources, copy_data, notes, original, revised, editable, revision, result):
+    """Re-run the predesign check at delivery and bind it to the frozen project input."""
+    try:
+        required = any(needs_baseline(state, role) for flag, (role, _) in CLI_DELIVERABLE_ROLES.items()
+                       if getattr(args, flag.replace("-", "_"), None))
+        targets = []
+        if required or (isinstance(copy_data, dict) and "content_baseline" in copy_data):
+            if not isinstance(copy_data, dict):
+                raise ValueError("new design QA requires --slide-copy-ledger with content_baseline")
+            visible = [s.visible_text for s in editable.slides] if editable else None
+            targets.append(("copy", copy_data, visible, None))
+        if revision:
+            mapped, native = revised_content(revision, original, revised, result)
+            if mapped and mapped.get("schema_version") == 2:
+                targets.append(("revision", mapped, [s.visible_text for s in revised.slides], native))
+        if notes and isinstance(notes, list):
+            result["warnings"].extend(content_review.note_alerts(
+                [n.get("title") for n in notes], [str(n.get("script", "")) for n in notes]))
+        for label, document, visible, embedded in targets:
+            binding = document.get("content_baseline")
+            registered = ((state or {}).get("inputs") or {}).get("content-baseline")
+            if not isinstance(binding, dict) or not isinstance(registered, dict) or not all(
+                binding.get(k) and registered.get(k) == binding[k] for k in ("path", "sha256")
+            ):
+                raise ValueError("register the independent content-baseline with project_state add-input "
+                                 "and bind content_baseline {path, sha256} before design or restructuring")
+            args.content_baseline = Path(binding["path"])
+            has_deck = any((args.slide_images, args.image_pptx, args.editable_pptx, args.revised_pptx))
+            has_notes = bool(args.speaker_notes or args.ppt_notes_pptx)
+            planned = set(state.get("deliverables", [])) & {"speaker-notes-docx", "ppt-notes"}
+            report = content_review.check_ledger(
+                document, manifest=sources, visible=visible, embedded=embedded,
+                notes=notes if has_notes else None, allow_pending=not has_notes and (not has_deck or bool(planned)))
+            result["metrics"]["content_" + label] = report
+            for kind in ("errors", "warnings"):
+                for message in report[kind]:
+                    add(result, kind, "content review: " + message)
+    except (ValueError, TypeError, OSError, AttributeError, KeyError, IndexError) as exc:
+        add(result, "errors", f"content review: {exc}")
+
+
 def collect_artifacts(args: argparse.Namespace, result: dict[str, Any]) -> list[dict[str, Any]]:
     roles = (
         ("classroom-pack", args.classroom_pack),
@@ -4563,6 +4771,7 @@ def collect_artifacts(args: argparse.Namespace, result: dict[str, Any]) -> list[
         ("revision-checkpoints", args.revision_checkpoints),
         ("source-manifest", args.source_manifest),
         ("claim-ledger", args.claim_ledger),
+        ("content-baseline", getattr(args, "content_baseline", None)),
         ("slide-copy-ledger", args.slide_copy_ledger),
         ("slide-manifest", args.slide_manifest),
         ("speaker-notes-ledger", args.speaker_notes_ledger),
@@ -4606,6 +4815,7 @@ def build_gates(args: argparse.Namespace, result: dict[str, Any]) -> list[dict[s
         ("deck-revision", bool(args.original_pptx or args.revised_pptx or args.revision_checkpoints)),
         ("authority.sources", bool(args.source_manifest)),
         ("authority.claims", bool(args.claim_ledger)),
+        ("content-review", bool(getattr(args, "content_baseline", None))),
         ("state", bool(args.project_state)),
         ("style-options", bool(args.style_options)),
         ("visual-system", bool(args.visual_system)),
@@ -4718,7 +4928,7 @@ def main() -> None:
             except Exception as exc:
                 add(result, "errors", f"classroom verification failed: {exc}")
 
-    _, slide_copy = load_ledger(args.slide_copy_ledger, "slide-copy ledger", result)
+    copy_data, slide_copy = load_ledger(args.slide_copy_ledger, "slide-copy ledger", result)
     slide_manifest_data, slide_manifest = load_ledger(args.slide_manifest, "slide manifest", result)
     notes_data, notes_ledger = load_ledger(args.speaker_notes_ledger, "speaker-notes ledger", result)
     if slide_copy is not None:
@@ -4976,6 +5186,7 @@ def main() -> None:
             result,
         )
 
+    revision = original_info = revised_info = None
     if args.original_pptx and args.revised_pptx and args.revision_checkpoints:
         original_path = args.original_pptx.expanduser().resolve()
         revised_path = args.revised_pptx.expanduser().resolve()
@@ -4999,7 +5210,7 @@ def main() -> None:
             source_images=None,
             full_slide_threshold=args.full_slide_image_threshold,
         )
-        validate_revision_checkpoints(
+        revision = validate_revision_checkpoints(
             args.revision_checkpoints,
             original_path,
             revised_path,
@@ -5045,6 +5256,9 @@ def main() -> None:
         requested_duration = (state_data or {}).get("preferences", {}).get("requested_duration_seconds")
         validate_timing(notes_data, notes_ledger, result, requested_duration, args.duration_tolerance_percent,
                         (state_data or {}).get("preferences", {}))
+    if not args.structural_only:
+        validate_outline_content(args, state_data, source_data, copy_data, notes_ledger,
+                                 original_info, revised_info, editable_info, revision, result)
     compare_counts(counts, args.expected_slides, result)
     finalize_status(result)
     result["artifacts"] = collect_artifacts(args, result)

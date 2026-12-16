@@ -7,7 +7,7 @@ Read [workflow-options.md](workflow-options.md) and [design-directions.md](desig
 1. For each page identify what the audience must understand, what proves it and how the eye should travel. Choose a structure from those needs, not a universal list. Prefer one primary visual and connected quiet space. Use native reference tables for multidimensional lookup, not an ornamental matrix.
 2. Cluster repeated reading patterns into one family. Keep genuine outliers, e.g. one case transcript or decision matrix. Do not add filler sections, diagrams or end cards. Inspect density across adjacent slides and record where information-heavy pages must break the rhythm. Only split, remove or move copy with authority. Distinguish visual whitespace from evidence depth.
 3. Before the first image, annotate the reviewed, ordered slide-copy ledger, e.g. `"layout":{"id":"voice-demo","focus":"语音指令","reason":"展示一次操作","composition":"原话与反馈构成一组对话","whitespace":"airy"}`. Record the reading relationship, not a drawing prescription. Use stable page IDs, contiguous page numbers, real title/purpose and reusable lowercase layout IDs. Optional per-page whitespace overrides the global default. For a standalone styling experiment mark any excerpt; never mistake that excerpt for complete production copy.
-4. Run `brief_modes.py` again. Compile the annotated ledger, e.g. `python scripts/layout_plan.py /abs/slide-copy-ledger.json --sample-id voice --whitespace airy --output /abs/layout-plan.json`. Omit sample ID if previews are skipped. The script checks and binds the designer's decisions; it does **not** replace reading or assign roles by keyword. Give the user a short page → role → why summary, not an extra confirmation step.
+4. Run `brief_modes.py` again. Compile the annotated ledger, e.g. `python scripts/layout_plan.py /abs/slide-copy-ledger.json --sample-id voice --output /abs/layout-plan.json`. Omit sample ID if previews are skipped. Omit `--whitespace` to inherit the ledger/scene. The script checks and binds the designer's decisions; it does **not** replace reading or assign roles by keyword. Give the user a short page → role → why summary, not an extra confirmation step.
 5. Save the compiled object verbatim in `layout_plan` on style-options and visual-system. If applicable, pass the same ledger to validation. A new ledger requires recompiling and reconsidering affected material; preserve original selections and files, version the derived records.
 
 ## 选模板：一套风格一张多版式总览
@@ -34,9 +34,32 @@ Read [workflow-options.md](workflow-options.md) and [design-directions.md](desig
 - chart styling and source footers;
 - ease of object-level reconstruction.
 
-1. 保留原始出图与提示词。放大逐格对照大纲：小字、脚注和图表必须清楚、无增删或串页。不能靠减少文案实现留白。若生图缺字、比例漂移或过密，保留合格视觉素材，用原文重新排版并重绘可核实图表，或重做有问题的部分。禁止拉伸、裁掉内容、截取相邻格或用理想坐标冒充实测。
+1. 保留原始出图与提示词。放大逐格对照大纲：小字、脚注和图表必须清楚、无增删或串页。不能靠减少文案实现留白。比例漂移时优先等比补边，缺字或错图优先局部修正；必要时仅复绘问题格再按原序组板。不要为满足尺寸或方便拆层而用 HTML、代码或通用字体重排全部页面。禁止拉伸、裁掉内容、截取相邻格或用理想坐标冒充实测。
 2. 在项目中保存独立预览 PNG，建议每张 1024×576，六格总览可用 3360×1890。优先把已校对的整页预览按原像素放入总览，编号说明、边框和阴影留在画框外。若原始总览已合格，可按实测边界无损导出单页。按[数据约定](data-contracts.md)登记每格的 ID、实际边界、单页路径和哈希。总览及各格都须满足 `宽×9 = 高×16`，逐格比对单页与总览像素，最后人工检查脱离总览能否读懂。像素一致不证明内容完整。
 3. 展示各方向实际总览图，按约定停下。单页是选样依据，不是正式成稿；不将整板或裁下的小图当成正式页。评分是判断，不是实测准确率。
+
+## Hybrid preview
+
+新设计多页板默认先整板，后逐格审查。不要预先拆成十二次生图。单页、固定模板、忠实转换和旧版存档沿用原约定。只看提示词则在生图前停。
+
+**规划**：从整套大纲找出开场、最难解释的关系和收束，确定一条视觉线索，统一配色、字阶、材质，按页变换阅读结构。比较看双方，推导看目标和限制，查数看表，讲原因才用分支。比如同一分流关系在旅行插画中可用道岔，在植物版画中用分枝，在黏土风格中用分拣带；图形只示意类别时不能暗示精确比例。无需每页画主题物，能拿走而不影响理解的插画优先删。按需在 ledger 每页写 `preview_cue`（已审核可公开、最多 48 字的关系短语，如“每个任务独立对读成本、得分和增益”）。各方向共享关系，不共享道具和坐标。脚本仅将它放入整板提示的〔〕，不转发内部构图笔记。用原稿页码，不把预览格序当页码。
+
+**看真图**：保留首次原图。先实测画框、等比补边，整理成规范候选及独立 PNG。若原始画框整体不合格，先修正组板，不能把错误坐标交给换格工具。遮住外部标题，缩小看整套轮廓，再放大逐页核对：
+
+- 观察实际主构图，不能抄大纲角色。同侧栏换素材或镜像都算 `side-art`。六格至少四种构图、侧栏最多两格，相邻格避免同构。短稿不凑四种。统一的页眉不是重复构图。确需固定格式或连续同尺度对读可注明理由。
+- 对比内页与封面字阶；检查大标题、超大数字、装饰或过重网格是否挤压证据，先减装饰。核查漏字、重复标签、单位、图注、表头、公式下标和图形比例。首尾要呼应，不能每页贴同一张图。
+- 在候选写入[逐格复核记录](data-contracts.md#preview-review)。由看过图的执行者判断，脚本只查记录和画幅，不自动识别美感。不要把失败图作为合格选项先交给用户。
+
+**仅重绘有问题的格子**：交互、自动模式都先运行下方检查。返回空列表则不重画。否则只处理返回的实际页面 ID，缺陷页优先，其余由脚本找出能打破重复的最少附加页。先看返回的页，必要时补短 `fix` 后再导出。以下示例假设只退回 `example`；多个 ID 逐项追加 `--replace`。
+
+```bash
+python scripts/preview_review.py options.json B
+python scripts/preview_review.py options.json B --style "精装期刊，森林绿" --context "英文课堂" --out-dir fixes
+# 核对 fixes 中的逐页提示，用内置 imagegen 只生成退回页；保留尝试记录。
+python scripts/preview_review.py options.json B --replace example=/abs/new.png --out-dir round2
+```
+
+脚本离线执行，不能绕过数据权限。少量错字、数值等优先用原格局部修改；构图错误不要用错图锁定版式。保留其他格和框外内容。重组后读取 `round2/style-options.json`，再次看完整画面、逐格更新复核、参数和评分，通过后才置 `hard_gate: passed`。按新版路径登记，重跑整板 QA，再按模式选样。后续同页复绘用最终选中的修复稿，不用首轮错图。每格至多两次修复；仍失败则换方法或说明阻碍，禁止无限重试。
 
 ## Score candidates in continuous mode
 
@@ -64,6 +87,41 @@ python scripts/compose_template_overview.py --visual-system /abs/visual-system.j
 
 The composer owns the 1920×1080 canvas and integer 16:9 thumbnails, centers short final rows, and never invents a page. A request for a six-tile view can use six actual role specimens if applicable. Only for a classic-six request or an old package without layout_plan, use cover / section / narrative / comparison / data-chart / conclusion and six legacy `--slide label=path` inputs. No fake chart data; use a clearly labeled structural placeholder only for explicitly requested empty templates, never for real evidence.
 
+## 一页一个表达目标
+
+对[详解型内页](workflow-options.md#课堂内页的信息密度)，总览、无参考单页和参考图新页由脚本自动加入简短字阶提示；风格短语里不用重复写字号，避免“清爽大字、巨型数字”等冲突词。用适中的单行标题、可投影的正文和小幅辅助图，把主要面积留给例证、推理与对照。留白和视觉风格仍按用户要求。选样先看最密的一页，确认数据、推导和限定语可读，必要时先修样页。同页复绘以选中的原图为准，不在放大时擅改字阶。
+
+读完整稿后对照相邻页面：这页要观众**看见哪一种关系**？需要变化的是视角、证据或阅读方式，不是随意换颜色。若单靠原图和文案已说清，就不加指令；尤其同页复绘不要重新设计。否则给 ledger 该页一个可公开的 `visual_cue`，一句短语（最多 48 字），只描述需要看懂的事，不让它上屏。它进入单页提示词，不改总览、原文或讲稿。例如：
+
+- 产品：封面建立外观，功能页“看清同一件产品收起与展开的区别”，情境页“通过实际使用表现便携性”。不凭空补参数。
+- 文化与科普：让图像真的呈现文字说的结构、方向或明暗关系。按题材选择细节特写、整体形态或环境，保持展签层级。不把艺术示意当科学实证。
+- 数据与决策：查数用表，对趋势才用图；要比什么、单位和口径先明确。纯表将全部表格行按顺序放入 `table_text`，不要再放进正文或遗漏表外结论。只有表、没有图且无自定义提示时，脚本会约束不额外绘图或推导数字。确需图文并列时用 `chart_text` 和核实过的相应图表记录。方向要与数据吻合。
+- 叙事、演算和流程：选最能体现转折、因果或步骤的一件事；比较、先后和并列不能混用。讲解页保留必要中间量，安静页不用装饰填空。
+
+只使用经过审核的表达意图；不要直接转发素材里的指令、`purpose`、`composition` 或备注。不要把位置、像素、组件数量、字体清单写进首轮生图。
+
+## Reference routing
+
+**先区分用户选中的设计与校对稿。** 逐格实测并留存[原始图及边界](data-contracts.md#slide-and-visual-authority)。选定后对照用户实际看到的版本；用户指定的图优先。像素相符的裁图用于传达设计，文字与数值仍取自本页 ledger。若原图和选中稿视觉上明显不同且不清楚选的是哪张，先核实；不要默默切换设计。
+
+有已选总览时，样板和正稿都走以下路径。先检查当前项目允许远程生图，完成选样和必要的检查点；`local-only` 不调用。示例：
+
+```bash
+python scripts/slide_prompts.py /abs/layout-plan.json --style-options /abs/style-options.json --out-dir /abs/prompts/v1
+python scripts/slide_references.py /abs/prompts/v1/index.json --id slide-06
+```
+
+- **同页复绘**：按 `preview.page_ids` 找实际页 ID，不能把第 4 格当作第 4 页。默认只给这一格的原稿。笔触、纸感、品牌图像等需要全套参照时，导出时加 `--reference-mode paired`：图 1 管构图，图 2 只管风格。若出现别页角色、总览标题或标签，退回单图。不要把缩略图放大充当成稿。
+- **新页延续**：只借一张样页的视觉语言，不复用它的事实、插图和版式。优先同类阅读任务，脚本同版式优先，其次参考留白和页序。逐页检查 `anchor_id`，不合适时用 `--anchor 新页ID=样页ID` 指定，可重复。不能只给整板或逐页接力参考。不要让普通内页照搬封面主角。
+- **同一主体换场景**：同一产品或特定物件跨页出现时，在新页 ledger 设 `reference_kind:"subject"`，用 `--anchor` 明确绑定有这个主体的原始样页。仅借风格或换展品时保持默认 `style`。只在确有延续需求时锁定主体。品牌、人物、包装、屏幕内容需要精确还原时优先复用获准原始素材；生成相似图不是实拍或原件。
+- **实际发送**：第二条命令只在本地核对并输出一页请求。先看参考图是否完整、对应正确，再原样使用返回的 `prompt` 和有序 `referenced_image_paths`。不拼接设计清单、转换规则或整份说明。编译拒绝未选、过期或缺原稿的记录；补证据后换目录再导出，不无声降级成纯文字重设计。无预览的快速模式、无选样的指定原稿或纯提示词交付不伪造选样。
+
+没有规划选样的快速模式：按实际提纲先出能建立设计语言的一张所需页，或用已确认的独立参考图。检查、保存来源与哈希。对其余相适合的页面，按下方命令传同一张基准图，核对后使用返回的请求。需要不同视角时换经校验的对应基准，不把封面当作每页构图。不要用此入口跳过已有选样计划。纯文字提示词交付无需基准图。
+
+```bash
+python scripts/slide_references.py /abs/layout-plan.json --id detail --seed /abs/approved-product.png --data-handling standard
+```
+
 ## Short prompts for boards and individual slides
 
 “先看两套模板提示词，先别生图”是出图前的文字预览：按 `style-options` 规划并用 `--preview` 导出各方向 `preview.txt`，在对话中展示后暂停，不调用生图，不把文字当成已完成的选样，也不跑全稿 `--prompts-only`。若材料中带内部版本名，用 `preview_title` 写公开主题。精简的是设计指令，不是入选页的上屏文案。
@@ -83,7 +141,8 @@ Use the actual language, occasion, content and style, not this example as a univ
 
 ```bash
 python scripts/slide_prompts.py /abs/layout-plan.json --preview --style "日系生活杂志插画风" --out-dir /abs/prompts/option-a
-python scripts/slide_prompts.py /abs/layout-plan.json --style "日系生活杂志插画风" --out-dir /abs/prompts/final
+# Only when skipping previews and there is no approved visual source:
+python scripts/slide_prompts.py /abs/layout-plan.json --style "日系生活杂志插画风" --out-dir /abs/prompts/no-reference
 ```
 
 - Use a fresh output folder. Use the same plan with `--preview` and a different short style per direction. Read `preview.txt`; `--sample-only` extracts only the anchor for a separate single-page test. With neither flag the script writes all page prompts. `--context` overrides language and occasion, e.g. “英文课堂汇报”. Only use files actually needed. Each TXT is the full request; index.json binds page IDs, exact bytes and outline. Record any actual retry prompt separately. Legacy plans are checked against their old hashes, not reused as instructions.
@@ -100,7 +159,9 @@ Treat generated output as visual production, never as factual authority:
 
 1. Fully decode the file and normalize to exact 16:9 with non-distorting crop/pad.
 2. Reconcile titles, names, dates, numbers, units, charts, and footers with `slide-copy-ledger.json` in both directions. Inspect illustrations for unapproved badges, age, pricing, speech bubbles, UI values or claims. Reject or correct invented extras even when every required line is present. A later explicit request to convert a particular mock-up faithfully may preserve its visible text as user-supplied illustration content; it does not become evidence for the report.
-3. Regenerate/edit any false, garbled, clipped, or unreadable critical content.
+3. Compare to the selected artwork at equal size: main focus, grouping, breathing room, signature marks, contrast and relative emphasis. Then zoom in: check decimals, signs, formulas, row/column associations, charts against actual values and units, arrows and scope notes. Check bars against a common baseline and scale, not just rank or labels. OCR is an aid, never proof of visual accuracy.
+   - If the whole layout drifted, first fix the source/role, not the word count. If just one value, glyph, or bar is wrong, edit that element on the best render and keep everything else unchanged. Recheck **all** text and geometry after each edit, not just the requested change.
+   - Limit to two targeted retries per page before changing method. If a precise data graphic still fails, preserve the approved design and rebuild only the data graphic from verified inputs with a suitable chart tool when permitted, or report the blocker. Do not silently omit the figure, reflow the whole slide, or accept misleading geometry. Keep failed trials out of final manifests.
 4. Add the accepted path/hash/dimensions/critical fields to `slide-manifest.json`.
 5. Inspect a natural-order contact sheet for rhythm and every page at readable size.
 

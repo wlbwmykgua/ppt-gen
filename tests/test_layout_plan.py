@@ -50,6 +50,59 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(adapter.inspect_file(path)["kind"],"json-outline")
         self.assertEqual(adapter.inspect_file(self.save("not-deck.json",{"slides":[{}]}))["kind"],"unknown")
 
+    def test_teaching_defaults_propagate_to_boards_pages_and_handouts(self):
+        for s in self.deck["slides"]:
+            s.update(body_copy=["计算中间量"], footer="模拟数据")
+        cover, detail, case, closing = self.deck["slides"]
+        cover["prompt_role"] = "cover"
+        closing["layout"]["id"] = "closing"
+        detail.update(table_text=["销量    利润", "99    −9"], required_text=["100 杯保本"])
+        case["layout"]["whitespace"] = "airy"
+        for brief in ("数据库课堂汇报", "论文讲解", "项目答辩", "Class presentation"):
+            deck = dict(self.deck, brief=brief)
+            resolved = bm.plan(deck)
+            self.assertEqual((resolved["density"], resolved["whitespace"], resolved["sample"]),
+                             ("rich", "compact", detail["id"]))
+            plan = lp.from_file(self.save("course.json", deck), sample_id=detail["id"])
+            self.assertEqual(plan["preview"], resolved["preview"])
+            self.assertEqual(plan["density"], resolved["density"])
+            self.assertEqual([p["whitespace"] for p in plan["pages"]], ["compact","compact","airy","compact"])
+            board, = prompts.compile_prompts(plan, preview=True)
+            pages = prompts.compile_prompts(plan)
+            cue = prompts.type_direction(plan, deck, detail)
+            self.assertTrue(cue)
+            self.assertIn(cue, board["prompt"].splitlines()[0])
+            self.assertIn("99    −9", board["prompt"])
+            for entry, slide in zip(pages, deck["slides"]):
+                header, copy = entry["prompt"].split("\n", 1)
+                self.assertEqual(cue in header, slide in (detail, case))
+                self.assertEqual(prompts.SPACE["compact"] in header, slide == detail)
+                self.assertEqual(copy, prompts.screen_copy(slide))
+            prompts.verify_handout(prompts.handout([p["prompt"] for p in pages]), deck["slides"])
+
+    def test_density_overrides_are_independent_of_whitespace_and_quality(self):
+        for settings, expected in [
+            (dict(brief="产品路演"), ("standard", "balanced")),
+            (dict(scene="course", options={"whitespace":"airy"}), ("rich", "airy")),
+            (dict(scene="course", options={"density":"light"}), ("light", "balanced")),
+            (dict(scene="course", options={"density":"standard","whitespace":"compact"}), ("standard", "compact")),
+            (dict(scene="course", options={"density":"reading"}), ("reading", "balanced")),
+        ]:
+            deck = dict(self.deck, **settings)
+            choices = bm.plan(deck)
+            plan = lp.from_file(self.save("plan-input.json", deck))
+            for result in (choices, plan):
+                self.assertEqual((result["density"], result["whitespace"]), expected)
+            self.assertEqual(choices["previews"], 2)
+        self.assertEqual(bm.plan({"scene":"course"}, {"density":"standard"})["whitespace"], "balanced")
+        for flag in ("fixed_design", "reconstruction"):
+            deck = dict(self.deck, scene="course", **{flag:True})
+            plan = lp.from_file(self.save("locked.json", deck))
+            self.assertFalse(prompts.type_direction(plan, deck, deck["slides"][0]))
+            self.assertEqual(plan["whitespace"], "balanced")
+        with self.assertRaises(ValueError):
+            lp.from_file(self.save("invalid.json", dict(self.deck, density="unknown")))
+
     def test_editorial_authority(self):
         self.assertEqual(bm.plan({})["outline_mode"], "smart")
         for flag in ("provided_outline", "outline_locked", "reconstruction"):
@@ -258,7 +311,9 @@ class LayoutTests(unittest.TestCase):
             candidates.append(dict(id=style, image=str(path), sha256=reuse.sha256(path),
                                    width=960,height=540,hard_gate="passed",parameters=dict(style=style),
                                    prompt_file=entry["prompt_file"],prompt_sha256=entry["prompt_sha256"],
-                                   preview_tiles=tiles))
+                                   preview_tiles=tiles, preview_review=dict(board_sha256=reuse.sha256(path),
+                                       tiles=[dict(id=t["id"], family=f, issues=[]) for t, f in zip(
+                                           tiles, ("scene","focus","columns","table","chart","flow"))])))
         self.assertEqual(check(),[])
         candidate = candidates[0]
         tiles = candidate.pop("preview_tiles")
@@ -325,7 +380,21 @@ class LayoutTests(unittest.TestCase):
                 tiles.append(dict(id=sid, box=[x,y,w,h], path=str(src), sha256=reuse.sha256(src)))
             board.save(image_path)
             prompt = Path(entry["prompt_file"])
-            qa.check_preview_board(plan, dict(preview_tiles=tiles), image_path, prompt)
+            digest = reuse.sha256(image_path)
+            review = dict(board_sha256=digest, tiles=[dict(id=t["id"], family=f, issues=[])
+                          for t, f in zip(tiles, ("scene","text","chart","columns","table","flow"))])
+            candidate = dict(preview_tiles=tiles, sha256=digest, preview_review=review)
+            qa.check_preview_board(plan, candidate, image_path, prompt)
+            with self.assertRaisesRegex(ValueError, "preview_review"):
+                qa.check_preview_board(plan, dict(preview_tiles=tiles), image_path, prompt)
+            old_full = self.root / "saved-v4.txt"
+            deck = json.loads(Path(plan["outline"]["path"]).read_bytes())
+            old_full.write_text("设计一张16:9中文PPT模板总览图「旧稿」。" +
+                                prompts.board_instructions(spec) + "\n" +
+                                "\n".join(prompts.board_lines(deck, spec)))
+            saved = dict(plan, schema_version=4)
+            lp.check(saved)
+            qa.check_preview_board(saved, dict(preview_tiles=tiles), image_path, old_full)
             old = self.root/"saved.txt"
             old.write_text("设计一张16:9中文PPT模板总览图「主题」，适当留白。" +
                            prompts.board_instructions(spec, legacy=True) + "\n" +
@@ -411,3 +480,5 @@ class LayoutTests(unittest.TestCase):
         self.deck["slides"][1]["layout"]["composition"]="纯文字"
         self.assertEqual(reuse.plan(self.deck,self.visual(),index)["impact"],{"regenerate":1,"reuse-candidate":3})
         self.assertEqual(reuse.plan(self.deck,self.save("new.json",dict(json.loads(visual.read_text()),palette="pink")),index)["impact"]["regenerate"],4)
+        self.deck["options"] = {"density":"rich", "whitespace":"airy"}
+        self.assertEqual(reuse.plan(self.deck,self.visual(),index)["impact"]["regenerate"],4)

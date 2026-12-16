@@ -13,6 +13,12 @@ from test_regressions import LocalCase, SCRIPTS, op, ps, rt
 
 @unittest.skipUnless(os.environ.get("PPT_GEN_RUN_INTEGRATION") == "1", "set PPT_GEN_RUN_INTEGRATION=1 for real local tool checks")
 class IntegrationTests(LocalCase):
+    def setUp(self):
+        super().setUp()
+        # configure_cache() swaps a process-wide singleton. Restore it before
+        # LocalCase removes this test's directory, even if the test fails.
+        self.addCleanup(setattr, rt, "_CACHE", rt._CACHE)
+
     def keep(self, path, name):
         directory = os.environ.get("PPT_GEN_TEST_ARTIFACTS_DIR")
         if directory:

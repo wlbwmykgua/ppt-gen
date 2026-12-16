@@ -1,5 +1,7 @@
 # Deliverable contracts
 
+For new slide narratives/designs and structural edits, [content review](content-review.md) is internal acceptance evidence, not an extra deliverable or pause.
+
 Read [data-contracts.md](data-contracts.md) for the JSON schemas that make these outputs resumable and testable. JSON ledgers are authoritative; DOCX, Markdown, images, and PPTX are rendered deliverables or human-readable views.
 
 Every final non-`--structural-only` QA run supplies `source-manifest.json` and `claim-ledger.json` as top-level authorities in addition to the requested deliverable's complete evidence bundle. A nested pointer does not replace either authority.

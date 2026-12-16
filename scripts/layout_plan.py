@@ -4,6 +4,8 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from slide_defaults import resolve
+from content_review import check_ledger
 
 LEGACY = ("cover", "section", "narrative", "comparison", "data-chart", "conclusion")
 SPACE = {
@@ -94,14 +96,25 @@ def compile_pages(slides, whitespace, sample_id=None, preview_format="board", pr
             "comparison_content_id": sample_id}
 
 
-def from_file(path, whitespace, sample_id):
+def from_file(path, whitespace=None, sample_id=None):
     path = Path(path).resolve()
     raw = path.read_bytes()
     data = json.loads(raw)
     if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("status") == "draft":
         raise ValueError("expected reviewed outline schema_version 1")
-    plan = compile_pages(data.get("slides"), whitespace, sample_id,
+    scene, density, default_space = resolve(data)
+    if "content_baseline" in data or any(isinstance(s, dict) and "point_ids" in s for s in data.get("slides") or []):
+        issues = check_ledger(data)["errors"]
+        if issues:
+            raise ValueError("content review: " + "; ".join(issues))
+    plan = compile_pages(data.get("slides"), default_space if whitespace is None else whitespace, sample_id,
                          data.get("preview_format", "board"), data.get("preview_ids"))
+    # Only new, multi-page design previews need the rendered-composition gate.
+    if ((plan["preview"] or {}).get("format") == "board"
+            and not data.get("fixed_design") and not data.get("reconstruction")):
+        plan["schema_version"] = 5
+    plan["scene"] = scene
+    plan["density"] = density
     plan["outline"] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
     return plan
 
@@ -113,7 +126,11 @@ def check(plan, ledger=None):
     if not path.is_absolute() or (ledger and path.resolve() != Path(ledger).resolve()):
         raise ValueError("layout plan must bind the current absolute outline")
     expected = from_file(path, plan["whitespace"], plan["comparison_content_id"])
-    if plan.get("schema_version") in (1, 2, 3):
+    if "density" not in plan and "scene" not in plan:
+        # Earlier plans and their bound reference prompts must remain reproducible.
+        expected.pop("scene")
+        expected.pop("density")
+    if plan.get("schema_version") in (1, 2, 3, 4):
         expected["schema_version"] = plan["schema_version"]
         if plan["schema_version"] < 3:
             expected.pop("preview")
@@ -155,7 +172,7 @@ def grid(count):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("outline", type=Path)
-    parser.add_argument("--whitespace", choices=SPACE, default="balanced")
+    parser.add_argument("--whitespace", choices=SPACE, help="override outline or scene spacing")
     parser.add_argument("--sample-id", help="anchor included on every preview board; omit when skipping previews")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()

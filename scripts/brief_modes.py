@@ -1,22 +1,14 @@
 """Offline planning defaults. Personal profiles are opt-in and never contain project content."""
 import argparse
 import json
-import re
 from pathlib import Path
 from layout_plan import SPACE, LEGACY, compile_pages
+from slide_defaults import DENSITIES, SCENES, is_content, resolve
+from story_review import review
 
-SCENES = {
-    "course": ("课程|课堂|老师|作业|小组汇报|期末", "评分项 → 课程概念 → 案例证据 → 结论"),
-    "research": ("论文|文献|学术|研究方法", "问题 → 方法 → 结果 → 局限"),
-    "pitch": ("路演|融资|创业|商业计划", "用户痛点 → 机会与优势 → 单位经济 → 资金用途"),
-    "analysis": ("数据分析|调研|回归|统计", "数据口径 → 分析 → 不确定性 → 建议"),
-    "portrait": ("人物|生平|歌手|rapper|传记", "代表作 → 经历与转折 → 影响"),
-    "work": ("工作汇报|复盘|季度|周报", "结果 → 原因 → 行动 → 需要的决策"),
-    "general": (".*", "听众问题 → 证据 → 判断")
-}
 DEFAULT_QUALITY = "standard"
 OUTLINE_MODES = ("preserve", "smart", "rebuild")
-OPTIONS = {"quality":("quick","standard","premium"),"density":("light","standard","rich","reading"),
+OPTIONS = {"quality":("quick","standard","premium"),"density":DENSITIES,
            "fidelity":("faithful","polish","redesign"),"language":("zh","en","source"),
            "preferred_format":("editable","image","ask"),"teacher_review":("on","off"),
            "whitespace":tuple(SPACE)}
@@ -88,10 +80,11 @@ def plan(data, defaults=None):
     brief = data.get("brief_status","interviewing")
     if brief not in ("interviewing","awaiting_confirmation","confirmed","delegated"):
         raise ValueError("invalid brief_status")
-    scene = data.get("scene") or next(k for k,(rx,_) in SCENES.items() if re.search(rx,data.get("brief",""),re.I))
-    choices = {"quality":DEFAULT_QUALITY, "density":"rich" if scene in ("course","analysis") else "standard",
-               "fidelity":"faithful", "teacher_review":"on" if scene=="course" else "off", "whitespace":"balanced",
+    choices = {"quality":DEFAULT_QUALITY, "fidelity":"faithful",
                **profile(defaults or {}), **profile(data.get("options",{}))}
+    scene, density, whitespace = resolve(data, defaults)
+    choices.update(profile({"density":density, "whitespace":whitespace}))
+    choices.setdefault("teacher_review", "on" if scene in ("course", "research") else "off")
     if data.get("reconstruction") and "fidelity" not in data.get("options",{}):
         choices["fidelity"]="faithful"
     skip = data.get("fixed_design") or data.get("reconstruction") and choices["fidelity"]=="faithful"
@@ -122,9 +115,10 @@ def plan(data, defaults=None):
         raise ValueError("duplicate slide id")
     preferred = data.get("preview_ids")
     pool = [s for s in pages if s["id"] in preferred] if isinstance(preferred, list) else pages
-    hardest = max(pool or pages, key=lambda s: (not s.get("appendix"),
-                  bool(s.get("data") or s.get("table") or s.get("chart_or_table_data")),
-                  len(s.get("modules",[])), len(str(s.get("body_copy","")))), default={})
+    hardest = max(pool or pages, key=lambda s: (not s.get("appendix"), is_content(s),
+                  any(s.get(k) for k in ("data", "table", "chart_or_table_data", "table_text", "chart_text")),
+                  len(s.get("modules",[])), sum(len(str(s.get(k) or "")) for k in
+                      ("body_copy", "table_text", "chart_text", "required_text"))), default={})
     sample = (data.get("sample_id") or hardest.get("id")) if count else None
     if sample is not None and sample not in ids:
         raise ValueError("preview id not in outline")
@@ -155,6 +149,7 @@ def plan(data, defaults=None):
               "sample":sample, "coverage":coverage,
               "uncovered":[k for k,v in coverage.items() if not v],
               "verify_story":[s["id"] for s in pages if not all(s.get(k) for k in ("purpose","question","evidence"))]}
+    result["story_review"] = review(pages, scene, data.get("brief", ""))
     if pages and "source_page_count" in data:
         result.update(source_map(data, pages, mode))
     if data.get("seconds") is not None:

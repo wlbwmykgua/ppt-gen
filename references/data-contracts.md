@@ -73,6 +73,8 @@ For final-delivery QA, `source-manifest.json` and `claim-ledger.json` are first-
 
 `slide-copy-ledger.json` is the exact text/data authority after the outline exists:
 
+New narrative/design runs also require the independent [content baseline](content-review.md), its registered input and `point_ids` on every page. Keep display copy, evidence and internal `story` metadata separate. The minimal legacy example below shows only copy fields.
+
 ```json
 {
   "schema_version": 1,
@@ -110,7 +112,26 @@ Merely repeating words inside the manifest or review JSON is not evidence.
 
 New outline-led work: annotate each slide with `layout: {id, focus, reason, composition, whitespace?}` per [visual-system.md](visual-system.md). The role ID is shared by pages with the same reading structure, not the unique slide ID. Compile the complete reviewed ledger with `layout_plan.py`. Add its output object verbatim as `layout_plan` in style-options and visual-system, set each preview's `prompt_sha256` to its saved UTF-8 file hash, and use the plan's `comparison_content_id` and ordered `layouts`. Recompile if the bound outline changes and reconsider only affected design decisions. A standalone style experiment may bind a reviewed structural outline instead of a production ledger; rebind to the final ledger and recheck copy before proceeding to production. The examples below show the historical no-plan format, accepted for fixed/classic packages.
 
-Layout plan v4 binds `preview: {format, page_ids, columns, rows}` or null if no preview anchor. `comparison_content_id` is one included page, not the entire preview. For a board, save the full-copy `--preview` prompt and add one `preview_tiles` entry per planned page in reading order, e.g. `{"id":"opening","box":[76,260,1024,576],"path":"/abs/A/01.png","sha256":"..."}`. Measure [x,y,width,height] of actual 16:9 frames in final board pixels, excluding labels and borders. Bind each lossless standalone preview by absolute path and SHA-256; its dimensions and decoded pixels must match that region exactly. Inspect each page for meaning and text accuracy separately. Use a single-slide candidate only when the plan states single. Existing v1–v3 records remain readable; only archived v3 prompts may use the old `preview_copy` filtering. Recompile new boards with v4.
+Layout plan v4+ binds `preview: {format, page_ids, columns, rows}` or null if no preview anchor. `comparison_content_id` is one included page, not the entire preview. For a board, save the full-copy `--preview` prompt and add one `preview_tiles` entry per planned page in reading order, e.g. `{"id":"opening","box":[76,260,1024,576],"path":"/abs/A/01.png","sha256":"..."}`. Measure [x,y,width,height] of actual 16:9 frames in final board pixels, excluding labels and borders. Bind each lossless standalone preview by absolute path and SHA-256; its dimensions and decoded pixels must match that region exactly. Inspect each page for meaning and text accuracy separately. Use a single-slide candidate only when the plan states single. Existing v1–v3 records remain readable; only archived v3 prompts may use the old `preview_copy` filtering. New multi-page designs use v5. Keep archived v4 board numbering, prompts and references reproducible.
+
+### Preview review
+
+For each new v5 board, bind the visual review to the actual candidate bytes before scoring or selection. Example for a two-page preview (use **all** `preview.page_ids` in order):
+
+```json
+{"preview_review":{"board_sha256":"<candidate sha256>","tiles":[
+  {"id":"intro","family":"scene","issues":[]},
+  {"id":"example","family":"side-art","issues":["art","type"],"fix":"每个任务独立对读两种方案的得分","group_rows":true}
+]}}
+```
+
+- Observed `family`: `scene` (full scene), `side-art` (either side), `band` (horizontal image strip), `columns`, `table`, `chart`, `formula`, `flow`, `timeline`, `matrix`, `focus`, `text`, or `other`. Record the dominant silhouette, not the subject. Check adjacent pages and the set as described in [hybrid preview](visual-system.md#hybrid-preview).
+- Explicit `issues`: subset of `layout, art, type, copy, data, style`; use [] only after visual inspection. A justified `preview_review.repeat_reason` exempts intentional repetition only, never observed defects. Optional `fix` is a public one-line correction (≤48 characters), not notes. Optional `group_rows: true` re-expresses an approved simple pipe-delimited table as one group per row, repeating header labels with their values. Never use for fixed tables, merged cells, units shared across subtotals, or ambiguous records.
+- Reassembly resets review and records `rebuild_history`. Retain initial prompt, actual repair prompts and sources. Review the new candidate and register its current image hash, not the first board's.
+
+For new reference-led production save each candidate's `original_source` (absolute original artwork path), `original_sha256` and `original_boxes` (map of planned preview page IDs to measured `[x,y,width,height]` on **that file** after EXIF orientation). Do this before reflow or normalization. A single-page source needs no boxes. For example, the fourth tile might be `"slide-06":[6,488,555,346]`; never assume tile numbers are slide numbers. Raw reference frames may vary in aspect; this does **not** relax exact 16:9 for displayed previews, extracted preview_tiles or final slides. If the approved board itself is the original, bind it as such and reuse verified preview boxes. For older records without raw evidence, only set `reference_basis:"approved-preview"` after verifying the displayed preview itself is the intended design. Never invent missing provenance. Keep prior records unchanged; rebind new versions and run normal QA.
+
+Production `index.json` binds the selected options file, selection, source and outline, and per page the `route`, `anchor_id`, prompt and ordered `references` (role/path/hash). These are generation inputs, not verification of generated artwork. Save actual retries separately; do not alter layout_plan, accepted references or earlier attempts to match a later render.
 
 `style-options.json` makes the style gate resumable:
 
@@ -218,6 +239,12 @@ its source binding and actual backend. Register this report as `offline-preparat
 and pass it to final QA with `--offline-preparation`; it must not be handwritten.
 
 ## Deck revision authority
+
+Use **v2 for structural edits** (including a same-count reorder), v1 below only for a bounded edit without structural changes. Preserve the original, global permissions, claim ledger, notes and hash checks in both. For v2:
+
+- Add `schema_version:2`, `original_ids` (unique IDs in original order), `slide_map` (one row per final page in final order) and the registered [content_baseline](content-review.md) binding. A row like `{"id":"example-a","from":["example"],"point_ids":["cost"]}` traces its content to original IDs, not slot numbers. Use `from:[]` for an insertion, repeat the parent across split rows, list multiple parents for a merge. Preserve IDs for one-to-one pages. Only unused originals belong in `deleted:{"old-id":"approved reason"}`. Include `allow_structure_change:true` and `change_reason` reflecting actual authorization. Count changes also need `allow_slide_count_change:true` and, since the global fingerprint includes page count, `allow_global_changes:true` with hashed `global_change_evidence` covering scope and master/theme checks.
+- All `pages` checkpoints and `unchanged_checks` use final one-based `page` plus matching `slide_id`. For inserts/splits/merges use `change_type:"composition"`, `expected_after` with an actual visible snippet, `after_slide_fingerprint` and a hash-bound full-size PNG from the same independent final render. Mark `title_changed` for changed source titles and `notes_changed` when old/new notes exist on recomposed slides. No `additional_pages` side list. For one-to-one changes keep object-level checks and use the mapped before/after pair.
+- Each retained page without a change checkpoint needs `unchanged_checks` with `fields`, `status:"passed"` and the hash-bound final full-size PNG. For a notes-only adjustment there, set `notes_changed:true` and exact `expected_notes`. Pure moves/deletions may have `pages:[]`. The contact sheet must cover **both complete decks**. Recheck the actual saved notes and formulas; hashes do not prove semantic correctness.
 
 `revision-checkpoints.json` binds the immutable original deck, the versioned revised deck, the requested edits, and the evidence used to accept both changed and intentionally unchanged content:
 
@@ -367,7 +394,7 @@ Allowed status values are `passed`, `passed_with_warnings`, and `failed`. Any ha
 A final, non-`--structural-only` validator run is a single evidence bundle, not a collection of independent artifact checks. It always includes top-level `source-manifest.json` and `claim-ledger.json`, the exact requested deliverable, and every authority/evidence file applicable to that deliverable. In particular:
 
 - image and editable decks include `slide-copy-ledger.json` and `slide-manifest.json`; editable decks also include `editable-handoff.json`, the guarded offline-preparation execution report, and per-page/final companion validation;
-- deck revisions include original PPTX, revised PPTX, and `revision-checkpoints.json`;
+- deck revisions include original PPTX, revised PPTX, and `revision-checkpoints.json` (v2 binds the content baseline);
 - speaker-notes DOCX includes `speaker-notes.json`, `slide-copy-ledger.json`, and the accepted reference deck;
 - `ppt-notes` includes the notes-bearing PPTX plus the same notes, copy, and reference-deck authorities, and requires native embedded-note inspection.
 

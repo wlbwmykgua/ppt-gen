@@ -91,7 +91,7 @@ The preflight JSON must record app/CLI/font availability, OCR and image-backend 
 - Source policy: `faithful` for supplied substantive material; `verify-update` for a bare topic requiring research.
 - Data handling: ask or infer `standard`; never infer `local-only` away from an explicit confidentiality request.
 - Multi-layout template boards: two in standard, three in premium, none by default in quick; explicit requests override defaults. See [workflow-options.md](workflow-options.md).
-- New design only: infer separate content depth and visual whitespace. If unresolved and material, ask once whether the user wants a stage talk, a balanced classroom slide, or a reading document. "留白多" means more connected quiet space, not less evidence. Read the full outline and compile the layout plan before any content-specific previews. Never ask users to name layout IDs or choose a fixed set of page types.
+- New design only: use [scene defaults](workflow-options.md#课堂内页的信息密度), including 详解型 for teaching and defenses, without adding a required question. Ask about density only if unresolved and material. “留白多” means more connected quiet space, not less evidence. Read the full outline and compile the layout plan before any content-specific previews. Never ask users to name layout IDs or choose a fixed set of page types.
 - Editable conversion: `image-to-editable-ppt`, offline OCR/hints, no PaddleOCR token.
 - Speaker notes: 45–90 seconds per content page and 20–40 seconds for a cover when time is unspecified.
 - Files: isolated project directory, absolute paths, versioned outputs, no original overwrite.
