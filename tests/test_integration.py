@@ -117,6 +117,13 @@ class IntegrationTests(LocalCase):
         transcript = json.loads((self.root / "run/pages/page_001/offline-recognition.json").read_text())
         self.assertIn("离线", "".join(transcript["lines"]))
         self.assertTrue(transcript["blocks"])
+        with Image.open(source) as im:
+            for block in transcript["blocks"]:
+                x,y,w,h = block["box_px"]
+                self.assertTrue(0 <= x < x+w <= im.width and 0 <= y < y+h <= im.height)
+                nx,ny,nw,nh = block["box_normalized_bottom_left"]
+                self.assertAlmostEqual(y, (1-ny-nh)*im.height, delta=1)
+                self.assertAlmostEqual(x, nx*im.width, delta=1)
         with patch.object(rt.subprocess, "run", wraps=subprocess.run) as commands:
             second = rt.recognize_image(self.root / "run/pages/page_001/source.png")
             self.assertEqual(second["lines"], transcript["lines"])

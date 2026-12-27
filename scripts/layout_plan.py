@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from slide_defaults import resolve
+from slide_defaults import design_mode, resolve
 from content_review import check_ledger
 
 LEGACY = ("cover", "section", "narrative", "comparison", "data-chart", "conclusion")
@@ -96,13 +96,15 @@ def compile_pages(slides, whitespace, sample_id=None, preview_format="board", pr
             "comparison_content_id": sample_id}
 
 
-def from_file(path, whitespace=None, sample_id=None):
+def from_file(path, whitespace=None, sample_id=None, *, archived=False):
     path = Path(path).resolve()
     raw = path.read_bytes()
     data = json.loads(raw)
     if not isinstance(data, dict) or data.get("schema_version") != 1 or data.get("status") == "draft":
         raise ValueError("expected reviewed outline schema_version 1")
-    scene, density, default_space = resolve(data)
+    scene, density, default_space = resolve(data, archived=archived)
+    if archived and "design_mode" in data:
+        raise ValueError("layout plan must retain the explicit design mode")
     if "content_baseline" in data or any(isinstance(s, dict) and "point_ids" in s for s in data.get("slides") or []):
         issues = check_ledger(data)["errors"]
         if issues:
@@ -115,6 +117,8 @@ def from_file(path, whitespace=None, sample_id=None):
         plan["schema_version"] = 5
     plan["scene"] = scene
     plan["density"] = density
+    if not archived:
+        plan["design_mode"] = design_mode(data, scene)
     plan["outline"] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
     return plan
 
@@ -125,7 +129,12 @@ def check(plan, ledger=None):
     path = Path(plan["outline"]["path"])
     if not path.is_absolute() or (ledger and path.resolve() != Path(ledger).resolve()):
         raise ValueError("layout plan must bind the current absolute outline")
-    expected = from_file(path, plan["whitespace"], plan["comparison_content_id"])
+    expected = from_file(path, plan["whitespace"], plan["comparison_content_id"],
+                         archived="design_mode" not in plan)
+    # A moved archive may still have an absolute symlink at its original
+    # location. Verify the same resolved file and bytes, not path spelling.
+    if path.resolve() == Path(expected["outline"]["path"]):
+        expected["outline"]["path"] = str(path)
     if "density" not in plan and "scene" not in plan:
         # Earlier plans and their bound reference prompts must remain reproducible.
         expected.pop("scene")

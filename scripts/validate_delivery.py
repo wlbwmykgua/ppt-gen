@@ -31,12 +31,14 @@ from xml.etree import ElementTree as ET
 
 from artifact_contracts import CLI_DELIVERABLE_ROLES, matching_import, needs_baseline
 import content_review
+import language_review
+import academic_review
 import layout_plan
 import slide_prompts
 from local_runtime import configure_cache, recognize_image, render_pages
-from speech_timing import validate_timing, parse_duration_seconds, expected_entry_duration
+from speech_timing import validate_timing, parse_duration_seconds, expected_entry_duration, silent_appendix
 from offline_prepare import validate_report as validate_offline_preparation
-from slide_roles import title_for, shapes as visible_shapes, P, A, lines as shape_lines
+from slide_roles import title_for, shapes as visible_shapes, P, A, lines as shape_lines, rounded_wide
 
 try:
     from project_state import detect_drift as project_state_detect_drift
@@ -99,7 +101,6 @@ SLIDE_TEXT_FIELDS = (
     "labels",
     "chart_text",
     "table_text",
-    "data",
 )
 OBSERVED_TEXT_FIELDS = (
     "observed_text",
@@ -205,8 +206,12 @@ def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+_WIDTH = str.maketrans({code:code-0xFEE0 for code in range(0xFF01, 0xFF5F)})
+
+
 def normalize_text(value: Any) -> str:
-    text = unicodedata.normalize("NFKC", str(value or ""))
+    # Fold full-width punctuation/digits, not mathematical notation (5³ ≠ 53).
+    text = unicodedata.normalize("NFC", str(value if value is not None else "")).translate(_WIDTH)
     return " ".join(text.replace("\u00a0", " ").split())
 
 
@@ -227,14 +232,25 @@ def text_contains(actual: str, expected: str) -> bool:
     return bool(needle) and needle in compact_text(actual)
 
 
+def claim_contains(actual: str, snippet: str) -> bool:
+    """Same numerical evidence rules for slide, note, revision and report claims."""
+    if not any(ch.isdigit() for ch in snippet):
+        return text_contains(actual, snippet)
+    def units(value):
+        return re.sub(r"(?<=\d) (?=[%‰\u3400-\u9fff])", "", normalize_text(value))
+    return content_review.contains(units(actual), units(snippet))
+
+
 def text_contains_exact_field(actual: str, expected: str) -> bool:
     haystack = normalize_text(actual).casefold()
     needle = normalize_text(expected).casefold()
     if not needle:
         return False
-    start_boundary = r"(?<![\w.])" if needle[0].isascii() and needle[0].isalnum() else ""
-    end_boundary = r"(?![\w.])" if needle[-1].isascii() and needle[-1].isalnum() else ""
-    return re.search(start_boundary + re.escape(needle) + end_boundary, haystack) is not None
+    if needle[0].isdigit() or needle[-1].isdigit():
+        return content_review.contains(haystack, needle)
+    start_boundary = r"(?<!\w)" if needle[0].isascii() and needle[0].isalpha() else ""
+    end_boundary = r"(?!\w)" if needle[-1].isascii() and needle[-1].isalpha() else ""
+    return re.search(start_boundary + re.escape(needle) + end_boundary, haystack, re.ASCII) is not None
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -360,9 +376,74 @@ def image_appears_blank(path: Path) -> bool:
         return not extrema or extrema[1] - extrema[0] < 4 or occupied_bins < 4
 
 
-def offline_ocr_lines(path: Path) -> list[str] | None:
+def division_glyph(path, box):
+    """Require two centered dots and a separate bar in the OCR glyph box."""
+    x,y,w,h=box
+    with Image.open(path) as im:
+        cx,cy=(x+w/2)*im.width,(1-y-h/2)*im.height
+        height=round(h*im.height)
+        if not 16<=height<=200 or not .45 <= w*im.width/height <= 1.6:
+            return False
+        left,top=round(cx-.8*height),round(cy-height/2)
+        piece=im.crop((left,top,left+round(1.6*height),top+height)).convert("L")
+    ink={(i,j) for j in range(height) for i in range(piece.width) if piece.getpixel((i,j))<140}
+    # Isolate a continuous horizontal bar from any neighbouring characters.
+    def runs(indices):
+        groups=[]
+        for i in sorted(set(indices)):
+            if not groups or i>groups[-1][-1]+1:
+                groups.append([])
+            groups[-1].append(i)
+        return groups
+    for cols in runs(i for i,j in ink):
+        width=len(cols)
+        if not .32*height<=width<=.84*height or abs(cols[0]+width/2-piece.width/2)>.4*height:
+            continue
+        bands=runs(j for i,j in ink if cols[0]<=i<=cols[-1])
+        if len(bands)!=3:
+            continue
+        upper,bar,lower=bands
+        if (len(bar)>.23*width or abs(sum(bar)/len(bar)-height/2)>.16*height
+                or not any(all((i,j) in ink for i in cols) for j in bar)):
+            continue
+        def centered(dot):
+            xs=sorted({i for i,j in ink if j in dot and i in cols})
+            return (.1*width<=len(dot)<=.43*width and .1*width<=len(xs)<=.43*width
+                    and xs[-1]-xs[0]+1==len(xs)
+                    and abs(xs[0]+xs[-1]-cols[0]-cols[-1])<=.24*width)
+        if centered(upper) and centered(lower) and abs(upper[0]+lower[-1]-bar[0]-bar[-1])<=.24*width:
+            return True
+    return False
+
+
+def offline_ocr_lines(path: Path, reviewed="", changes=None, *, blocks=None) -> list[str] | None:
     try:
-        lines = recognize_image(path)["lines"]
+        read = recognize_image(path)
+        if blocks is not None:
+            blocks.extend(read.get("blocks") or [])
+        lines = list(read["lines"])
+        for mark in read.get("symbols",[]) if reviewed else ():
+            line,i=mark["line"],mark["index"]
+            if lines.count(line)!=1 or not 0<i<len(line)-1 or line[i] not in "-一−":
+                continue
+            alternate=line[:i]+"÷"+line[i+1:]
+            if text_contains(reviewed,alternate.lstrip("•· ")) and division_glyph(path,mark["box"]):
+                lines[lines.index(line)]=alternate
+                if changes is not None:
+                    changes.append((line,alternate))
+        for check in read.get("equations",[]) if reviewed else ():
+            line, old, local = (check[k] for k in ("line","original","local"))
+            # Whole-line visual review and a second reading of those same pixels
+            # must agree. Never infer a digit, sign or operator from the equation.
+            if (lines.count(line)!=1 or line.count(old)!=1 or compact_text(old)==compact_text(local)
+                    or not re.fullmatch(r"\d+(?:\.\d+)?\s*[÷×/+*-]\s*\d+(?:\.\d+)?\s*=\s*\d+(?:\.\d+)?",local)
+                    or re.findall(r"\d+(?:\.\d+)?",old)!=re.findall(r"\d+(?:\.\d+)?",local)):
+                continue
+            alternate=line.replace(old,local)
+            if text_contains(reviewed,alternate.lstrip("•· ")):
+                lines[lines.index(line)]=alternate
+                if changes is not None:
+                    changes.append((old,local))
         return [normalize_text(line) for line in lines if normalize_text(line)]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, RuntimeError):
         return None
@@ -579,7 +660,7 @@ def validate_ledger_contract(
             require_entry_key(entry, ("title",), label, page, result)
             duration = require_entry_key(entry, ("target_seconds", "duration_seconds", "expected_seconds", "duration"), label, page, result)
             parsed_duration = parse_duration_seconds(duration)
-            if duration is not None and (parsed_duration is None or parsed_duration <= 0):
+            if not silent_appendix(entry) and (parsed_duration is None or parsed_duration <= 0):
                 add(result, "errors", f"{label} page {page} target_seconds is invalid")
             for field_name, aliases in (
                 ("goal", ("goal",)),
@@ -589,6 +670,8 @@ def validate_ledger_contract(
                 ("source_caution", ("source_caution", "fact_or_source_caution")),
                 ("claim_ids", ("claim_ids",)),
             ):
+                if silent_appendix(entry) and field_name in ("script","transition"):
+                    continue
                 value = require_entry_key(entry, aliases, label, page, result)
                 if field_name == "claim_ids" and value is not None and not isinstance(value, list):
                     add(result, "errors", f"{label} page {page} claim_ids must be an array")
@@ -1429,6 +1512,33 @@ def matches_source_image(fingerprint: tuple[str, int], source: ImageRecord) -> b
     return pixel_hash == source.pixel_sha256 or hamming_distance(perceptual_hash, source.perceptual_hash) <= 4
 
 
+def pipe_rows(table_text):
+    """Only interpret a complete, simple pipe table, never arbitrary vertical bars."""
+    values = table_text if isinstance(table_text, list) else [table_text]
+    if not all(isinstance(v, str) for v in values):
+        return None
+    lines = [s for t in values for s in t.splitlines() if s.strip()]
+    rows = [[normalize_text(c) for c in line.strip().strip("|").split("|")] for line in lines]
+    if len(rows)<2 or len(rows[0])<2 or any(len(r)!=len(rows[0]) or not all(r) for r in rows):
+        return None
+    return rows
+
+
+def native_table_match(slide, table_text):
+    rows=pipe_rows(table_text)
+    if not rows:
+        return None
+    tables = {}
+    for key, value in slide.text_objects.items():
+        m = re.fullmatch(r"(table:\d+)/r(\d+)/c(\d+)", key)
+        if m:
+            tables.setdefault(m[1], {})[int(m[2]),int(m[3])] = compact_text(value)
+    if tables:
+        expected = {(i,j):compact_text(v) for i,row in enumerate(rows,1) for j,v in enumerate(row,1)}
+        return expected in tables.values()
+    return None
+
+
 def compare_slide_copy(
     slides: list[SlideInfo],
     ledger: list[dict[str, Any]],
@@ -1443,10 +1553,13 @@ def compare_slide_copy(
             entry,
             ("critical_fields", "names", "dates", "numbers", "units"),
         )
-        regular = entry_text(
-            entry,
-            tuple(field for field in SLIDE_TEXT_FIELDS if field not in {"title", "critical_fields", "names", "dates", "numbers", "units"}),
-        )
+        excluded = {"title", "critical_fields", "names", "dates", "numbers", "units"}
+        match = native_table_match(slide,entry.get("table_text"))
+        if match is not None:
+            excluded.add("table_text")
+            if not match:
+                add(result,"errors",f"{label} slide {slide.index} native table differs in cells or order")
+        regular = entry_text(entry, tuple(field for field in SLIDE_TEXT_FIELDS if field not in excluded))
         missing = [value for value in regular if not text_contains(slide.visible_text, value)]
         missing.extend(value for value in critical if not text_contains_exact_field(slide.visible_text, value))
         if missing:
@@ -1484,7 +1597,9 @@ def pptx_info(
             add(result, "errors", f"{label} has invalid slide size attributes")
             width = height = 0
         if width > 0 and height > 0 and width * 9 != height * 16:
-            add(result, "errors", f"{label} slide size is not exact 16:9: {width}x{height}")
+            # Only a read-only revision baseline may have a rounding shortfall.
+            level = "warnings" if label == "original_pptx" and rounded_wide(width, height) else "errors"
+            add(result, level, f"{label} slide size is not exact 16:9: {width}x{height}")
 
     parts = ordered_slide_parts(package, result, label)
     if source_images is not None and len(source_images) != len(parts):
@@ -1501,6 +1616,7 @@ def pptx_info(
         )
     slides: list[SlideInfo] = []
     inventories: list[dict[str, Any]] = []
+    reading = []
     for index, part in enumerate(parts, 1):
         slide_root = package.roots.get(part)
         if slide_root is None:
@@ -1517,6 +1633,8 @@ def pptx_info(
         )
         semantic_fingerprint = slide_semantic_fingerprint(package, slide_root, part)
         text_objects, title_object_id = slide_text_objects(slide_root, height)
+        if label in {"editable_pptx", "revised_pptx", "ppt_notes_pptx"}:
+            reading.append(language_review.page_record(package, part, index, text_objects, title_object_id, related))
         visible_text = "\n".join(value for value in visible_paragraphs if normalize_text(value))
         visible_title = slide_title(slide_root, visible_paragraphs, height)
         slide = SlideInfo(
@@ -1594,9 +1712,14 @@ def pptx_info(
 
     if ledger is not None and editable:
         compare_slide_copy(slides, ledger, result, label)
+    if reading:
+        result["metrics"][f"{label}_language"] = language_review.signals(reading)
     result["metrics"][f"{label}_size"] = [width, height]
     result["metrics"][f"{label}_slides"] = len(parts)
-    global_fingerprint = deck_global_fingerprint(package, width, height, len(parts))
+    # Geometry is checked independently. Normalize *only* the rounded baseline
+    # in this comparison so changes to master/layout/theme remain detectable.
+    baseline = label == "original_pptx" and rounded_wide(width, height)
+    global_fingerprint = deck_global_fingerprint(package, height*16//9 if baseline else width, height, len(parts))
     result["metrics"][f"{label}_semantic_fingerprints"] = [
         slide.semantic_fingerprint for slide in slides
     ]
@@ -1612,12 +1735,45 @@ def pptx_info(
     )
 
 
+def observed_lines(record):
+    # entry_text deduplicates, which loses legitimately repeated cells (e.g. 1500 | 1500).
+    return [s for k in OBSERVED_TEXT_FIELDS for s in flatten_text_values(record.get(k))]
+
+
+def image_text_gaps(text, body, critical, title, rows=None):
+    def folded(value):
+        return normalize_text(value).replace("−","-").replace("•","·")
+    actual=folded(text)
+    missing=[s for s in [title,*body] if s and not text_contains(actual,folded(s))]
+    missing.extend(s for s in critical if not text_contains_exact_field(actual,folded(s)))
+    if rows:
+        # Require every complete row in order. Adjacent numeric cells must not fuse.
+        rest=actual.casefold()
+        for i,row in enumerate(rows,1):
+            cells=[compact_text(folded(s)) for s in row]
+            parts=[]
+            for j,cell in enumerate(cells):
+                if j:
+                    parts.append(r"(?:\s*\|\s*|\s+)" if cells[j-1][-1].isdigit() else r"[\s|]*")
+                parts.append(r"\s*".join(map(re.escape,cell)))
+            pattern=(r"(?<![\d.,+\-])" if cells[0][0].isdigit() else "")+"".join(parts)
+            if cells[-1][-1].isdigit():
+                pattern+=r"(?!\d|[.,]\d|%)"
+            match=re.search(pattern,rest)
+            if not match:
+                missing.append(f"table row {i}: {' | '.join(row)}")
+            else:
+                rest=rest[match.end():]
+    return missing
+
+
 def compare_image_manifest_copy(
     images: list[ImageRecord] | None,
     slide_manifest: list[dict[str, Any]] | None,
     slide_copy: list[dict[str, Any]] | None,
     manifest_base: Path | None,
     result: dict[str, Any],
+    *, academic=False,
 ) -> None:
     if images is None:
         return
@@ -1649,12 +1805,16 @@ def compare_image_manifest_copy(
                 "errors",
                 f"slide manifest page {index} critical_fields mismatch: missing={missing_critical}, extra={extra_critical}",
             )
-        required_body = entry_text(copy_entry, ("body_copy", "body", "copy", "footer", "source_footer"))
+        rows=pipe_rows(copy_entry.get("table_text"))
+        required_body = entry_text(copy_entry, ("body_copy", "body", "copy", "footer", "source_footer",
+                                                 "subtitle", "required_text", "labels", "chart_text"))
+        if not rows:
+            required_body.extend(entry_text(copy_entry, ("table_text",)))
         if "point_ids" in copy_entry:
             if manifest_entry.get("id") != copy_entry.get("id"):
                 add(result, "errors", f"slide image page {index} has a different stable ID")
-            required_body.extend(entry_text(copy_entry, ("subtitle", "required_text", "labels", "chart_text", "table_text")))
-        observed = "\n".join(entry_text(manifest_entry, OBSERVED_TEXT_FIELDS))
+        observed = "\n".join(observed_lines(manifest_entry))
+        manual=False
         attested = manifest_entry.get("text_verified") is True or manifest_entry.get("copy_ledger_match") is True
         if attested:
             expected_hash = manifest_entry.get("sha256") or manifest_entry.get("file_sha256")
@@ -1693,6 +1853,7 @@ def compare_image_manifest_copy(
                             if evidence_data.get("passed") is not True:
                                 add(result, "errors", f"slide page {index} text evidence did not pass")
                             reviewer = evidence_data.get("reviewer") if isinstance(evidence_data.get("reviewer"), dict) else {}
+                            manual = reviewer.get("method")=="manual-visual"
                             if not normalize_text(reviewer.get("method")):
                                 add(result, "errors", f"slide page {index} text evidence lacks reviewer.method")
                             if reviewer.get("ocr_policy") not in {None, "offline"}:
@@ -1707,7 +1868,7 @@ def compare_image_manifest_copy(
                                 or evidence_image_hash
                                 or ""
                             )
-                            evidence_observed = entry_text(evidence_data, OBSERVED_TEXT_FIELDS)
+                            evidence_observed = observed_lines(evidence_data)
                             if not evidence_observed:
                                 add(result, "errors", f"slide page {index} text evidence requires observed_text")
                             else:
@@ -1717,10 +1878,7 @@ def compare_image_manifest_copy(
                     elif evidence_image_hash.casefold() != image.raw_sha256.casefold():
                         add(result, "errors", f"slide page {index} text evidence image SHA-256 mismatch")
         if observed:
-            missing = [value for value in required_body if not text_contains(observed, value)]
-            missing.extend(value for value in expected_critical if not text_contains_exact_field(observed, value))
-            if expected_title and not text_contains(observed, expected_title):
-                missing.insert(0, expected_title)
+            missing=image_text_gaps(observed,required_body,expected_critical,expected_title,rows)
             if missing:
                 add(result, "errors", f"slide image page {index} is missing authoritative text in manifest evidence: {missing}")
         elif required_body:
@@ -1733,21 +1891,33 @@ def compare_image_manifest_copy(
         # macOS, independently re-read the actual pixels with Apple Vision's
         # fully local OCR and reconcile every authoritative string.  If that
         # local verifier is unavailable, final image delivery fails closed.
-        independent_text = offline_ocr_lines(image.path)
+        changes=[]
+        boxes = []
+        independent_text = offline_ocr_lines(image.path, observed if manual else "", changes, blocks=boxes)
+        if academic and copy_entry and academic_review.lecture_detail(copy_entry) and independent_text is not None:
+            audit = academic_review.inspect(copy_entry, boxes)
+            exception = manifest_entry.get("type_review")
+            explained = (isinstance(exception, dict) and exception.get("sha256") == image.raw_sha256
+                         and isinstance(exception.get("reason"), str) and exception["reason"].strip())
+            if audit["manual_review"]:
+                add(result, "warnings", f"slide image page {index}: 文字行不足，目视核对学术内页层级")
+            for issue in audit["issues"]:
+                add(result, "warnings" if explained else "errors",
+                    f"slide image page {index}: {issue} OCR行高中位数 {audit['body_box_ratio']:.1%}")
+        for before, after in changes:
+            add(result,"warnings",f"slide image page {index}: full OCR {before!r}, region OCR and visual review agree on {after!r}")
         if independent_text is None:
             add(result, "errors", f"slide image page {index} could not run independent offline OCR")
         else:
             independent_observed = "\n".join(independent_text)
-            missing_independent = [
-                value for value in required_body
-                if not text_contains(independent_observed, value)
-            ]
-            missing_independent.extend(
-                value for value in expected_critical
-                if not text_contains_exact_field(independent_observed, value)
-            )
-            if expected_title and not text_contains(independent_observed, expected_title):
-                missing_independent.insert(0, expected_title)
+            if copy_entry:
+                source=content_review.copy_text(copy_entry)
+                # Long standalone lettering on props is easy to miss; flag, never auto-delete.
+                extras=[s for s in independent_text if re.fullmatch(r"[\u3400-\u9fff]{5,}",s)
+                        and not text_contains(source,s)]
+                if extras:
+                    add(result,"warnings",f"slide image page {index}: inspect possible stray lettering: {extras[:3]}")
+            missing_independent=image_text_gaps(independent_observed,required_body,expected_critical,expected_title,rows)
             if missing_independent:
                 add(
                     result,
@@ -1836,10 +2006,10 @@ def validate_speaker_notes(
         if duration is None:
             add(result, "errors", f"speaker_notes page {index} has no labeled duration")
             durations.append(0)
-        elif duration <= 0:
-            add(result, "errors", f"speaker_notes page {index} duration must be positive")
-            durations.append(duration)
         else:
+            backup = notes_ledger and index <= len(notes_ledger) and silent_appendix(notes_ledger[index-1])
+            if (duration == 0) != bool(backup):
+                add(result, "errors", f"speaker_notes page {index}: zero time is for unspoken appendices only")
             durations.append(duration)
 
     if notes_ledger is not None:
@@ -1871,6 +2041,8 @@ def validate_speaker_notes(
                 ledger_total = parse_duration_seconds(notes_data[key])
                 break
     target_total = ledger_total if ledger_total is not None else stated_total
+    if stated_total is not None and ledger_total is not None and stated_total != ledger_total:
+        add(result, "errors", "speaker_notes cover total differs from the ledger")
     if target_total and target_total > 0:
         drift = abs(actual_total - target_total) / target_total * 100
         if drift > tolerance_percent:
@@ -2648,10 +2820,7 @@ def reconcile_outline_to_slide_copy(
         add(result, "errors", "outline text could not be reconciled to the slide-copy ledger")
         return
     for page, entry in enumerate(slide_copy, 1):
-        expected = entry_text(
-            entry,
-            ("title", "purpose", "body_copy", "body", "copy", "critical_fields", "footer", "source_footer", "speaker_takeaway"),
-        )
+        expected = entry_text(entry, (*SLIDE_TEXT_FIELDS, "purpose", "speaker_takeaway"))
         missing = [value for value in expected if not text_contains(outline_text or "", value)]
         if missing:
             add(result, "errors", f"outline is missing slide-copy page {page} content: {missing}")
@@ -2688,6 +2857,32 @@ def validate_visual_generation_provenance(
         add(result, "errors", f"{label} generation_provenance.uploaded must be false")
 
 
+def check_preview_prompt(plan, prompt_path):
+    """Reject a stale grid or wrong copy before allocating any output files."""
+    spec = plan["preview"]
+    actual = prompt_path.read_text(encoding="utf-8").splitlines()
+    legacy = (plan["schema_version"] == 3 and bool(actual) and
+              actual[0].endswith(slide_prompts.board_instructions(spec, legacy=True)))
+    deck = json.loads(Path(plan["outline"]["path"]).read_bytes())
+    hybrid = plan["schema_version"] == 5
+    prior = hybrid and bool(actual) and actual[0].endswith(
+        slide_prompts.board_instructions(spec, hybrid=True, prior=True))
+    suffix = slide_prompts.board_instructions(spec, legacy=legacy, hybrid=hybrid, prior=prior)
+    allowed = ((suffix, slide_prompts.board_instructions(spec, hybrid=True, compact_v5=True))
+               if hybrid and not prior else (suffix,))
+    if hybrid and plan.get("design_mode") == "academic":
+        allowed = (slide_prompts.board_instructions(spec, hybrid=True, academic=True),)
+        prior = False
+    lines = slide_prompts.board_lines(deck, spec, legacy=legacy, hybrid=hybrid, prior=prior)
+    if actual[1:] != lines and hybrid and not prior and slide_prompts.board_language(deck) == "en":
+        # Already saved English boards used Chinese labels and separators.
+        lines = slide_prompts.board_lines(deck, spec, hybrid=True, localized=False)
+    if (not actual or "PPT模板总览图" not in actual[0] or
+            not actual[0].endswith(allowed) or actual[1:] != lines):
+        raise ValueError("board prompt does not match the planned grid and approved outline")
+    return legacy
+
+
 def check_preview_board(plan, candidate, image_path, prompt_path, *, pending=False):
     """Check declared thumbnail frames against the board; semantics still need visual review."""
     spec = plan["preview"]
@@ -2695,19 +2890,15 @@ def check_preview_board(plan, candidate, image_path, prompt_path, *, pending=Fal
     if (not isinstance(tiles, list) or not all(isinstance(t, dict) for t in tiles)
             or [t.get("id") for t in tiles] != spec["page_ids"]):
         raise ValueError("expected one preview tile per planned page, in order")
-    actual = prompt_path.read_text(encoding="utf-8").splitlines()
-    legacy = (plan["schema_version"] == 3 and bool(actual) and
-              actual[0].endswith(slide_prompts.board_instructions(spec, legacy=True)))
-    deck = json.loads(Path(plan["outline"]["path"]).read_bytes())
+    legacy = check_preview_prompt(plan, prompt_path)
     hybrid = plan["schema_version"] == 5
-    if (not actual or "PPT模板总览图" not in actual[0] or
-            not actual[0].endswith(slide_prompts.board_instructions(spec, legacy=legacy, hybrid=hybrid)) or
-            actual[1:] != slide_prompts.board_lines(deck, spec, legacy=legacy, hybrid=hybrid)):
-        raise ValueError("board prompt does not match the planned grid and approved outline")
     cols, rows = spec["columns"], spec["rows"]
     pixels = set()
+    sequence = hashlib.sha256()
     with Image.open(image_path) as board:
         board = ImageOps.exif_transpose(board)
+        if board.width * 9 != board.height * 16:
+            raise ValueError("normalize the whole preview board to exact 16:9 before tile review")
         # In a single row of three 16:9 slides even a borderless grid can only be 1/3 canvas high.
         min_height = board.height * min(.45 / rows, .75 / cols)
         for i, tile in enumerate(tiles):
@@ -2738,11 +2929,13 @@ def check_preview_board(plan, candidate, image_path, prompt_path, *, pending=Fal
             if not pending and (max(hi-lo for lo, hi in thumb.getextrema()) < 8 or thumb.tobytes() in pixels):
                 raise ValueError("blank or repeated thumbnail on the preview board")
             pixels.add(thumb.tobytes())
+            sequence.update(thumb.tobytes())
     if not pending and (hybrid or "preview_review" in candidate or candidate.get("rebuild_history")):
         from preview_review import repair_ids
         failed = repair_ids(plan, candidate)
         if failed:
             raise ValueError(f"repair these preview pages and review again: {', '.join(failed)}")
+    return sequence.digest()
 
 
 def validate_style_options(
@@ -2780,6 +2973,7 @@ def validate_style_options(
     seen_ids: set[str] = set()
     valid_ids: set[str] = set()
     image_hashes: list[str] = []
+    sequences = set()
     for index, candidate in enumerate(candidates, 1):
         if not isinstance(candidate, dict):
             add(result, "errors", f"style-options candidate {index} is not an object")
@@ -2802,7 +2996,7 @@ def validate_style_options(
             add(result, "errors", f"style-options candidate {candidate_id} image is missing: {image_path}")
             continue
         try:
-            width, height, _, _ = decode_image_path(image_path)
+            width, height, pixels, _ = decode_image_path(image_path)
         except Exception as exc:
             add(result, "errors", f"style-options candidate {candidate_id} image cannot be fully decoded: {exc}")
             continue
@@ -2819,7 +3013,7 @@ def validate_style_options(
             add(result, "errors", f"style-options candidate {candidate_id} dimensions are not numeric")
         expected_hash = candidate.get("sha256")
         actual_hash = sha256_file(image_path)
-        image_hashes.append(actual_hash)
+        image_hashes.append(pixels)
         if not isinstance(expected_hash, str) or expected_hash.casefold() != actual_hash.casefold():
             add(result, "errors", f"style-options candidate {candidate_id} SHA-256 is missing or mismatched")
         if candidate.get("hard_gate") != "passed":
@@ -2835,12 +3029,15 @@ def validate_style_options(
             add(result, "errors", f"style-options candidate {candidate_id} prompt changed or not bound")
         elif board_plan:
             try:
-                check_preview_board(board_plan, candidate, image_path, Path(prompt_value))
+                sequence = check_preview_board(board_plan, candidate, image_path, Path(prompt_value))
+                if sequence in sequences:
+                    add(result, "errors", f"style-options candidate {candidate_id} repeats the same set of slide previews")
+                sequences.add(sequence)
             except (KeyError, ValueError, OSError, TypeError) as exc:
                 add(result, "errors", f"style-options candidate {candidate_id} board: {exc}")
         valid_ids.add(candidate_id)
     if len(set(image_hashes)) != len(image_hashes):
-        add(result, "errors", "style-options candidates are not visually distinct files (duplicate SHA-256)")
+        add(result, "errors", "style-options candidates are not visually distinct (identical pixels)")
     selected = data.get("selected_id")
     if selected is None and not require_selection:
         if data.get("selected_reason") not in {None, ""}:
@@ -3394,10 +3591,10 @@ def validate_claim_references(
                 if not slide_evidence:
                     statement = normalize_text(claim.get("statement"))
                     slide_evidence = [statement] if statement else []
-                slide_text = "\n".join(entry_text(entry, SLIDE_TEXT_FIELDS))
+                slide_text = normalize_text(content_review.copy_text(entry))
                 missing_evidence = [
                     snippet for snippet in slide_evidence
-                    if not text_contains(slide_text, snippet)
+                    if not claim_contains(slide_text, snippet)
                 ]
                 if not slide_evidence or missing_evidence:
                     add(
@@ -3425,6 +3622,12 @@ def validate_claim_references(
             if len(notes_ledger) != len(slide_copy):
                 add(result, "errors", "speaker-notes and slide-copy claim mapping page counts differ")
             for page, note in enumerate(notes_ledger, 1):
+                if page <= len(slide_copy):
+                    source = slide_copy[page-1]
+                    if silent_appendix(note) and source.get("appendix") is not True:
+                        add(result, "errors", f"speaker-notes page {page}: cannot skip a main slide")
+                    if "id" in note and note["id"] != source.get("id"):
+                        add(result, "errors", f"speaker-notes page {page}: stable id mismatch")
                 note_ids = note.get("claim_ids")
                 if not isinstance(note_ids, list):
                     add(result, "errors", f"speaker-notes ledger page {page} claim_ids must be an explicit string array")
@@ -3452,7 +3655,7 @@ def validate_claim_references(
                         note_evidence = [statement] if statement else []
                     missing_note_evidence = [
                         snippet for snippet in note_evidence
-                        if not text_contains(note_text, snippet)
+                        if not claim_contains(note_text, snippet)
                     ]
                     if not note_evidence or missing_note_evidence:
                         add(
@@ -3493,7 +3696,7 @@ def validate_report_claim_coverage(
         if not snippets:
             add(result, "errors", f"claim {claim_id} has no report_evidence or statement to reconcile")
             continue
-        missing = [snippet for snippet in snippets if not text_contains(report_info.text, snippet)]
+        missing = [snippet for snippet in snippets if not claim_contains(report_info.text, snippet)]
         if missing:
             add(result, "errors", f"report does not contain claim {claim_id} evidence: {missing}")
     result["metrics"]["report_claims_reconciled"] = len(report_claims)
@@ -4036,7 +4239,11 @@ def validate_revision_checkpoints(
     original_count = len(original_info.slides)
     revised_count = len(revised_info.slides)
     if (original_info.width, original_info.height) != (revised_info.width, revised_info.height):
-        add(result, "errors", "deck revision changed slide geometry")
+        if not (data.get("normalize_wide") is True
+                and original_info.height == revised_info.height
+                and rounded_wide(original_info.width, original_info.height)
+                and revised_info.width * 9 == revised_info.height * 16):
+            add(result, "errors", "deck revision changed slide geometry")
     if original_count != revised_count and data.get("allow_slide_count_change") is not True:
         add(result, "errors", f"deck revision changed slide count {original_count}->{revised_count} without explicit approval")
 
@@ -4059,8 +4266,8 @@ def validate_revision_checkpoints(
         )
 
     pages = data.get("pages", data.get("checkpoints"))
-    if not isinstance(pages, list) or (not pages and not structural):
-        add(result, "errors", "revision-checkpoints requires a pages array (nonempty unless structural)")
+    if not isinstance(pages, list):
+        add(result, "errors", "revision-checkpoints requires a pages array")
         return
     changed_pages: set[int] = set()
     revision_evidence_paths: set[Path] = set()
@@ -4133,7 +4340,7 @@ def validate_revision_checkpoints(
             if not snippets:
                 statement = normalize_text(claim.get("statement"))
                 snippets = [statement] if statement else []
-            missing_claim_text = [snippet for snippet in snippets if not text_contains(revised_page_text, snippet)]
+            missing_claim_text = [snippet for snippet in snippets if not claim_contains(revised_page_text, snippet)]
             if not snippets or missing_claim_text:
                 add(
                     result,
@@ -4266,7 +4473,7 @@ def validate_revision_checkpoints(
             add(result, "errors", f"revision unchanged_check {index} has invalid page {page!r} or slide_id")
             continue
         checked_unchanged.add(page)
-        if mapped and check.get("notes_changed") is True:
+        if check.get("notes_changed") is True:
             if not isinstance(check.get("expected_notes"), str) or page in note_edits or page in changed_pages:
                 add(result, "errors", f"revision unchanged_check page {page} requires one notes-only edit with expected_notes")
             else:
@@ -4288,7 +4495,7 @@ def validate_revision_checkpoints(
                     f"revision unchanged_check page {page} evidence {evidence_index}",
                     result,
                 )
-                if mapped and evidence_path is not None and evidence_path.suffix.lower() in IMAGE_EXTENSIONS:
+                if evidence_path is not None and evidence_path.suffix.lower() in IMAGE_EXTENSIONS:
                     unchanged_evidence.setdefault(page, []).append(evidence_path)
         for field_value in fields:
             if not text_contains_exact_field(original_text, str(field_value)) or not text_contains_exact_field(
@@ -4296,7 +4503,9 @@ def validate_revision_checkpoints(
             ):
                 add(result, "errors", f"revision unchanged_check page {page} did not preserve {field_value!r}")
     outside = set(sources) - changed_pages - checked_unchanged
-    if mapped and outside:
+    if not pages and not structural and not note_edits:
+        add(result, "errors", "revision-checkpoints requires a nonempty pages array unless structural or notes-only")
+    if (mapped or note_edits) and outside:
         add(result, "errors", f"revision missing unchanged_checks for pages {sorted(outside)}")
     elif not mapped and original_count > len(changed_pages) and not unchanged_checks:
         add(result, "errors", "revision-checkpoints requires unchanged_checks for pages outside the requested edit scope")
@@ -4323,8 +4532,8 @@ def validate_revision_checkpoints(
         # Mapped preserved slides must also carry the correct final render,
         # not a generic "passed" file from some other slot.
         exact = {page: checkpoint_evidence_by_page.get(page, []) for page in composed}
-        if mapped:
-            exact.update({page: unchanged_evidence.get(page, []) for page in checked_unchanged})
+        for page in checked_unchanged if mapped else note_edits:
+            exact[page] = unchanged_evidence.get(page, [])
         for page, candidates in exact.items():
             try:
                 pixels = decode_image_path(revised_render_pages[page - 1])[2]
@@ -4402,8 +4611,11 @@ def validate_revision_checkpoints(
         revised_slide = revised_info.slides[page - 1]
         notes_changed = any(checkpoint.get("notes_changed") is True for checkpoint in page_checkpoints)
         if page in note_edits and page <= len(revised_notes):
-            if compact_text(note_edits[page]) != compact_text(revised_notes[page - 1]):
+            actual = content_review.normalize(revised_notes[page - 1])
+            if content_review.normalize(note_edits[page]) != actual:
                 add(result, "errors", f"revision page {page} speaker notes do not match expected_notes")
+            if not structural and page <= len(original_notes) and content_review.normalize(original_notes[page - 1]) == actual:
+                add(result, "errors", f"revision page {page} speaker notes did not change")
         elif not notes_changed and page <= len(revised_notes):
             before = [compact_text(original_notes[i - 1]) for i in old if i <= len(original_notes)]
             after = compact_text(revised_notes[page - 1])
@@ -4442,6 +4654,8 @@ def validate_revision_checkpoints(
     if data.get("status") not in {None, "passed"}:
         add(result, "errors", "revision-checkpoints overall status must be 'passed'")
     result["metrics"]["revision_checkpoint_pages"] = sorted(changed_pages)
+    if note_edits:
+        result["metrics"]["revision_notes_only_pages"] = sorted(note_edits)
     if mapped:
         result["metrics"]["revision_unchanged_pages"] = sorted(checked_unchanged - changed_pages)
         result["metrics"]["revision_slide_map"] = data["slide_map"]
@@ -4980,12 +5194,18 @@ def main() -> None:
             effective_min_width,
             effective_min_height,
         )
+    try:
+        academic = isinstance(copy_data, dict) and academic_review.dense_academic(copy_data)
+    except (ValueError, TypeError, AttributeError) as exc:
+        academic = False
+        add(result, "errors", f"invalid slide copy defaults: {exc}")
     compare_image_manifest_copy(
         slide_images,
         slide_manifest,
         slide_copy,
         args.slide_manifest.expanduser().resolve().parent if args.slide_manifest else None,
         result,
+        academic=academic,
     )
 
     image_info: PptxInfo | None = None

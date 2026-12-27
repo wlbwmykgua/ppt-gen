@@ -2,15 +2,15 @@
 import re
 from itertools import groupby
 
-from slide_defaults import SCENES
+from slide_defaults import SCENES, lecture_detail
 
 
 CHECKS = {
     "course": SCENES["course"][0],
     "research": SCENES["research"][0] + r"|研究贡献|对照实验|文献综述|\bresearch\b",
-    "formula": r"公式|建模|方程|规划模型|目标函数|约束条件|定理|推导|\b(formula|theorem|equation|modeling|modelling)\b",
+    "formula": r"公式|建模|方程|规划模型|目标函数|约束条件|定理|推导|\d\s*[÷×*/+−-]\s*\d+(?:\.\d+)?\s*[=＝]|\b(formula|theorem|equation|modeling|modelling)\b",
     "algorithm": r"算法|伪代码|剪枝|\b(algorithm|pseudocode)\b",
-    "analysis": SCENES["analysis"][0] + r"|样本量|置信区间|实验结果|\b(data analysis|regression|statistics)\b",
+    "analysis": SCENES["analysis"][0] + r"|问卷|样本量|置信区间|实验结果|转化率|保本量|\b(data analysis|regression|statistics|survey)\b",
     "defense": r"答辩|\bdefen[cs]e\b",
     "pitch": SCENES["pitch"][0] + r"|商业模式|盈利模式|\bpitch\b",
     "portrait": SCENES["portrait"][0] + r"|代表作品|\bbiography\b",
@@ -18,7 +18,7 @@ CHECKS = {
 }
 
 
-def review(slides, scene="general", brief=""):
+def review(slides, scene="general", brief="", *, detailed=False):
     """Use final sequence, never legacy page numbers. Undeclared prerequisites may be prior knowledge."""
     errors, warnings = [], []
     cues, rhythm = [str(brief)], []
@@ -55,6 +55,22 @@ def review(slides, scene="general", brief=""):
         role = (meta.get("role") or str(slide.get("visual_type") or "")).casefold()
         screen = title + " " + " ".join(str(slide.get(k, "")) for k in ("body_copy", "table_text", "chart_text"))
         cues.extend((role, screen, str(slide.get("purpose", "")), str(slide.get("question", ""))))
+        layout = slide.get("layout")
+        visual = (slide.get("preview_role") or slide.get("visual_type")
+                  or (layout.get("id") if isinstance(layout, dict) else ""))
+        if (detailed and lecture_detail(slide) and any(k in slide for k in ("body_copy","body","copy","required_text"))
+                and not any(slide.get(k) for k in ("table_text","chart_text","chart","table","formulas","chart_or_table_data"))):
+            body = next((slide[k] for k in ("body_copy","body","copy","required_text") if slide.get(k)), "")
+            lines = [v for item in (body if isinstance(body, list) else [body])
+                     for v in str(item).splitlines() if v.strip()]
+            units = re.findall(r"[\u3400-\u9fff]|[a-zA-Z0-9]+", " ".join(lines))
+            if len(units) < 55 and len(lines) <= 3:
+                warnings.append(f"{label}可能只有几句提要；核查条件、对照证据和解释是否齐全。"
+                                "定稿前可据原料补例或合并同题页，锁稿后只调层级，不放大填空。")
+        if visual in ("flow", "process", "funnel", "timeline") and re.search(
+                r"求和|相加|逐项加总|未(?:逐一|一一)?(?:匹配|配对)|不同批次|"
+                r"\b(?:sum of|unmatched|unpaired|different cohorts)\b", screen, re.I):
+            warnings.append(f"{label}核对流程箭头：加总用加法，未配对样本并列。若确有先后步骤可保留。")
         case, condition = meta.get("case_id"), meta.get("conditions")
         if case and condition:
             # Do not mistake a budget of 11 for a displayed budget of 1.

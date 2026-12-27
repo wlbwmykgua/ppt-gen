@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 import subprocess
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -107,6 +108,31 @@ class Classroom(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             cp.build(self.source, self.dest)
 
+    def test_render_aliases_use_exact_names_and_never_touch_source(self):
+        before = cp.sha256(self.source)
+        with patch.object(cp.sys, "platform", "darwin"), patch.object(cp.shutil, "which", return_value="swift"), \
+                patch.object(cp.subprocess, "run") as run:
+            run.return_value.stdout = '{"Long Cang":"龙藏体"}'
+            aliases = cp.local_aliases({"Patrick Hand":"PatrickHand-Regular"},
+                                       ["Long Cang","Patrick Hand","Missing Font"])
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]),
+                             {"Patrick Hand":"PatrickHand-Regular","Long Cang":"","Missing Font":""})
+        self.dest.mkdir()
+        rendered = cp.render_copy(self.source, self.dest, aliases)
+        self.assertNotEqual(cp.sha256(rendered), before)
+        self.assertEqual(cp.sha256(self.source), before)
+        with patch.object(cp.shutil, "which", return_value=None):
+            self.assertEqual(cp.local_aliases({}, ["Long Cang"]), {})
+
+    def test_optional_system_alias_probe_without_swift_runtime(self):
+        with patch.object(cp.sys, "platform", "darwin"), patch.object(cp.shutil, "which", return_value="swift"), \
+                patch.object(cp.subprocess, "run", side_effect=OSError("Swift unavailable")), \
+                patch.object(cp.sys, "stderr") as err:
+            self.assertEqual(cp.local_aliases({}, ["Songti SC"]), {})
+            err.write.assert_called()
+            with self.assertRaises(OSError):
+                cp.local_aliases({"Patrick Hand": "PatrickHand-Regular"})
+
     @unittest.skipUnless(os.environ.get("PPT_GEN_RUN_INTEGRATION") == "1", "needs Office & Poppler")
     def test_end_to_end(self):
         before = cp.sha256(self.source)
@@ -125,5 +151,9 @@ class Classroom(unittest.TestCase):
         self.assertTrue(all(not slide.has_notes_slide and len(slide.shapes) == 1 for slide in show.slides))
         self.accept_as_deliverable()
         fixture(self.source, "17:10")
+        # Even when the show and PDF agree with each other, one changed time makes both stale.
+        with self.assertRaisesRegex(ValueError, "slide 2 "):
+            cp.check_pages(self.source, self.dest / cp.FILES["editable"], self.dest / cp.FILES["show"], 2,
+                           cp.local_aliases(cp.postscript(report["fonts"])))
         with self.assertRaisesRegex(ValueError, "Source changed"):
             cp.verify(self.source, self.dest)

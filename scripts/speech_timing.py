@@ -26,11 +26,11 @@ def parse_duration_seconds(value) -> int | None:
     minutes = re.search(r"(\d+(?:\.\d+)?)\s*分(?:钟)?(?:\s*(\d+)\s*秒)?", text)
     if minutes:
         return round(float(minutes.group(1)) * 60) + int(minutes.group(2) or 0)
-    seconds = re.search(r"(\d+)\s*(?:秒|seconds?|sec\b)", text, re.IGNORECASE)
-    if seconds:
-        return int(seconds.group(1))
-    minutes = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?\b)", text, re.IGNORECASE)
-    return round(float(minutes.group(1)) * 60) if minutes else None
+    minutes = re.search(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b(?:\s*(\d+)\s*(?:seconds?|secs?)\b)?", text, re.I)
+    if minutes:
+        return round(float(minutes.group(1)) * 60) + int(minutes.group(2) or 0)
+    seconds = re.search(r"(\d+)\s*(?:秒|seconds?\b|secs?\b)", text, re.I)
+    return int(seconds.group(1)) if seconds else None
 
 
 def expected_entry_duration(entry: dict) -> int | None:
@@ -46,7 +46,19 @@ def number(value, name: str, low: float, high: float) -> float:
     return float(value)
 
 
+def silent_appendix(entry):
+    """Two explicit signals. A missing script or a zero on a regular page is never enough."""
+    return (entry.get("appendix") is True and type(entry.get("target_seconds")) is int
+            and entry["target_seconds"] == 0)
+
+
 def estimate_page(entry: dict, settings: dict) -> dict:
+    if silent_appendix(entry):
+        if (any(entry.get(k) not in (None, "") for k in (*SPOKEN_FIELDS, "transition", "speaker"))
+                or entry.get("demo_seconds", 0) != 0 or entry.get("pause_seconds", 0) != 0
+                or not str(entry.get("cue") or entry.get("delivery_cue") or "").strip()):
+            raise ValueError(f"page {entry.get('page')}: unspoken appendix needs a cue only, no speech, speaker or time")
+        return dict(page=entry.get("page"), target_seconds=0, estimated_seconds=0, appendix=True)
     script = next((entry[key] for key in SPOKEN_FIELDS if isinstance(entry.get(key), str) and entry[key].strip()), "")
     if not script:
         raise ValueError("a nonempty spoken script is required for timing")
@@ -70,6 +82,7 @@ def estimate_page(entry: dict, settings: dict) -> dict:
 def validate_timing(data, entries, result: dict, requested_seconds=None, tolerance_percent: float = 10,
                     preferences=None) -> None:
     if not isinstance(data, dict) or not isinstance(entries, list):
+        result["errors"].append("speaker-notes timing requires a ledger with a slides array")
         return
     settings = data.get("timing", {})
     if not isinstance(settings, dict):
@@ -101,18 +114,26 @@ def validate_timing(data, entries, result: dict, requested_seconds=None, toleran
             raise ValueError("demo and reserve leave no speaking time")
         if demo != sum(number(e.get("demo_seconds",0),"page demo_seconds",0,86400) for e in entries):
             raise ValueError("map each demonstration to a page exactly once")
+        demo_page = setting("demo_page", None)
+        if demo_page is not None:
+            if (type(demo_page)!=int or not 1<=demo_page<=len(entries) or not demo
+                    or entries[demo_page-1].get("demo_seconds")!=demo):
+                raise ValueError("the demonstration must stay on the specified page")
         speakers = setting("speakers", [])
         if not isinstance(speakers, list) or any(not isinstance(s,str) or not s.strip() for s in speakers) or len(set(speakers)) != len(speakers):
             raise ValueError("speakers must contain distinct names")
-        by_speaker = {}
+        by_speaker, previous = {}, None
         pages = [estimate_page(entry, settings) for entry in entries]
         for index, page in enumerate(pages, 1):
             entry = entries[index-1]
+            if silent_appendix(entry):
+                continue
             speaker = entry.get("speaker","主讲")
             if speakers and entry.get("speaker") not in speakers:
                 raise ValueError(f"page {index}: assign a listed speaker")
-            if index > 1 and speakers and entries[index-2].get("speaker") != speaker and not str(entries[index-2].get("transition") or "").strip():
-                raise ValueError(f"page {index-1}: speaker handover needs a transition")
+            if previous and entries[previous-1].get("speaker","主讲") != speaker and not str(entries[previous-1].get("transition") or "").strip():
+                raise ValueError(f"page {previous}: speaker handover needs a transition")
+            previous = index
             page.update(speaker=speaker, demo_seconds=entry.get("demo_seconds",0))
             page["estimated_seconds"] += page["demo_seconds"]
             by_speaker[speaker] = round(by_speaker.get(speaker,0) + page["estimated_seconds"],1)
@@ -124,6 +145,10 @@ def validate_timing(data, entries, result: dict, requested_seconds=None, toleran
             elif drift > 0.35:
                 result["warnings"].append(f"speaker_notes page {index}: script estimate {estimate}s differs from {target:g}s target; rehearse or adjust pacing")
         total = sum(page["target_seconds"] for page in pages)
+        if not previous:
+            raise ValueError("no spoken pages")
+        if "total_seconds" in data and parse_duration_seconds(data["total_seconds"]) != total:
+            result["errors"].append(f"total_seconds does not equal page targets ({total}s)")
         estimate_total = round(sum(page["estimated_seconds"] for page in pages), 1)
         if speakers and set(speakers) != set(by_speaker):
             result["errors"].append("not all speakers have a part")

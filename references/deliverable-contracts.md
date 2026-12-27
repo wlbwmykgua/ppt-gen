@@ -71,6 +71,8 @@ Offline describes OCR/text hints. If `data_handling` is `standard`, the companio
 
 ## Deck revision
 
+For [post-conversion language edits](language-review.md), apply this contract to a separate version only when the copy actually changes. Use the accepted editable file as the immutable original. The revised file is the final editable version for the user, not an additional requested output.
+
 For an existing editable PPTX plus a revision request, use the `deck-revision` phase. Preserve the original; inspect actual slide order, master/layout use, notes, native text, media, and editability. Record requested changes as page/object checkpoints in `revision-checkpoints.json`. Produce a distinct, versioned `revised-pptx`; never overwrite or relabel the original as revised.
 
 Final revision QA is a three-part contract: original PPTX + revised PPTX + revision checkpoints. Bind current hashes for both decks, require a unique `(page, object_id)` checkpoint and machine-checkable `expected_after`/`new_value` for every requested object edit, bind every evidence file by SHA-256, render every changed page plus a whole-deck contact sheet, and reconcile unchanged critical content, slide order, notes, relationships, and media against the original. Multiple object checkpoints on one page are valid. A structurally valid revised deck without the original or complete checkpoints is not an accepted `revised-pptx`.

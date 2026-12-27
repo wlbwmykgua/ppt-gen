@@ -19,7 +19,8 @@ NON_RENDERED = {"page", "page_number", "speaker_takeaway", "speaker", "speaker_n
                 "transition", "cue", "target_seconds", "source_ids", "claim_ids",
                 "claim_not_applicable_reason", "purpose", "source_path", "source_role",
                 "rubric_ids", "evidence", "question", "cut", "demo_fallback", "pause_seconds",
-                "demo_seconds", "script", "delivery_cue", "source_pages", "addition_reason"}
+                "demo_seconds", "script", "delivery_cue", "source_pages", "addition_reason",
+                "story", "point_ids", "point_exemption", "defense"}
 
 
 def visual_hash(page):
@@ -53,7 +54,8 @@ def design_token(visual, ledger):
         raise ValueError("reuse requires the current layout-bound ledger")
     tokens = {k:v for k,v in data.items() if k not in ("layout_plan", "layouts")}
     if tokens.get("source_style_options"):
-        style = Path(tokens["source_style_options"])
+        # The bound path must resolve and verify, but the version directory is not a design token.
+        style = Path(tokens.pop("source_style_options"))
         if sha256(style) != tokens.get("source_style_options_sha256"):
             raise ValueError("changed style ledger")
         options = json.loads(style.read_text(encoding="utf-8"))
@@ -62,7 +64,7 @@ def design_token(visual, ledger):
         # Rebinding otherwise unchanged candidates must not invalidate unrelated pages.
         tokens["source_style_options_sha256"] = copy_hash({k:v for k,v in options.items() if k!="layout_plan"})
     return copy_hash({"tokens":tokens, "whitespace":bound["whitespace"],
-                      **{k:bound[k] for k in ("density", "scene") if k in bound}})
+                      **{k:bound[k] for k in ("density", "scene", "design_mode") if k in bound}})
 
 
 def make_index(ledger: dict, visual: Path, manifest: dict, qa: Path) -> dict:

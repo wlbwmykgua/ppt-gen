@@ -53,6 +53,8 @@ Omitting any applicable bundle member for the deliverable(s) under review is a h
 
 ## Editable-deck evidence
 
+Run the [language pass](language-review.md) on the saved editable output, including authorized revisions. Automated signals are review leads only. Recheck scope, unchanged facts, visible copy, layout and any spoken text on the version actually delivered. When wording changes after conversion, retain the original acceptance and require new revision evidence; do not substitute it for source-image fidelity checks.
+
 - `editable-handoff.json` records offline OCR/no-token and privacy choices. The separate
   `offline-preparation.json` proves the guarded prepare command and binds actual local
   recognition outputs to current inputs; a prompt-only declaration is insufficient.

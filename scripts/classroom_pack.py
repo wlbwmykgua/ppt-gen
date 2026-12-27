@@ -17,7 +17,7 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 from lxml import etree as ET
 import font_match
 
-from local_runtime import render_pages, sha256
+from local_runtime import sha256
 import portable_fonts
 import static_show
 
@@ -56,47 +56,71 @@ def inputs(source, extra_fonts):
             "authorized_font_hashes": [sha256(path) for path in extra_fonts]}
 
 
-def check_pages(source, editable, show, count):
-    # Independent Office re-open: detect fallback/layout drift and stale static pages.
-    sets = [render_pages(path) for path in (source, editable, show)]
-    if any(not pages or len(pages) != count for pages in sets):
-        raise ValueError("Could not independently render every slide of all three decks")
-    for page, paths in enumerate(zip(*sets), 1):
-        bitmaps = []
-        for path in paths:
-            with Image.open(path) as im:
-                im.load()
-                bitmaps.append(im.convert("RGB").resize((960, 540), Image.Resampling.LANCZOS))
-        lo, hi = bitmaps[0].convert("L").getextrema()
-        if hi - lo < 4:
-            raise ValueError(f"Page {page}: blank or uniform source; check the original")
-        for name, bitmap, limit in zip(("editable", "show"), bitmaps[1:], (0.1, 3.0)):
-            diff = ImageChops.difference(bitmaps[0], bitmap)
-            if max(ImageStat.Stat(diff).mean) > limit:
-                raise ValueError(f"Page {page}: {name} render differs from final source")
+def check_pages(source, editable, show, count, aliases=None):
+    # Match the renderer, DPI and lossless settings used to create the playback slides.
+    with tempfile.TemporaryDirectory(prefix="ppt-gen-reopen-") as tmp:
+        def reopen(path, role):
+            folder = Path(tmp) / role
+            folder.mkdir()
+            if role != "show":
+                path = render_copy(path, folder, aliases)
+            return static_show._render_pdf(static_show._pdf_from_source(path, folder), folder, count)
+
+        original = reopen(source, "source")
+        # Independent, exact 1920x1080 comparison, including the actual presentation order.
+        # Matching the supplied PDF alone cannot rule out a stale show+PDF pair.
+        static_show._check_show(show, original)
+        sets = original, reopen(editable, "editable"), reopen(show, "show")
+        for page, paths in enumerate(zip(*sets, strict=True), 1):
+            with Image.open(paths[0]) as im:
+                base = im.convert("RGB")
+            lo, hi = base.convert("L").getextrema()
+            if hi - lo < 4:
+                raise ValueError(f"Page {page}: blank or uniform source; check the original")
+            # Only the secondary playback-layout check is coarse: Office resamples the
+            # full-page bitmap on reopen, which shifts thin rules by a fraction of a pixel.
+            for path, name, limit, size in ((paths[1], "editable", .1, (960, 540)),
+                                            (paths[2], "show", 3., (480, 270))):
+                with Image.open(path) as im:
+                    actual = im.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+                diff = ImageChops.difference(base.resize(size, Image.Resampling.LANCZOS), actual)
+                delta = max(ImageStat.Stat(diff).mean)
+                if delta > limit:
+                    raise ValueError(f"Page {page}: {name} render differs from final source ({delta:.3f} > {limit})")
 
 
-def local_aliases(expected):
+def local_aliases(expected, families=()):
     """On macOS Impress resolves some CJK faces only under their CoreText display name."""
     swift = shutil.which("swift") if sys.platform == "darwin" else None
-    if not swift or not expected:
+    if not swift or not (expected or families):
         return {}
+    # A system face may be available for rendering even when redistribution
+    # isn't approved. Verify its family: CoreText silently substitutes missing names.
+    requested = {name: expected.get(name, "") for name in [*families, *expected]}
     lookup = """import CoreText
 import Foundation
 var result = [String:String]()
-for n in CommandLine.arguments.dropFirst() {
+let data = FileHandle.standardInput.readDataToEndOfFile()
+let inputs = try JSONDecoder().decode([String:String].self, from: data)
+for (src, ps) in inputs {
+    let n = ps.isEmpty ? src : ps
     let f = CTFontCreateWithName(n as CFString, 24, nil)
-    if CTFontCopyPostScriptName(f) as String == n,
-       let name = CTFontCopyLocalizedName(f, kCTFontFamilyNameKey, nil) {
-        result[n] = name as String
+    let canonical = ps.isEmpty ? CTFontCopyFamilyName(f) : CTFontCopyPostScriptName(f)
+    if canonical as String == n, let name = CTFontCopyLocalizedName(f, kCTFontFamilyNameKey, nil),
+       name as String != src {
+        result[src] = name as String
     }
 }
 print(String(data: try JSONSerialization.data(withJSONObject: result), encoding: .utf8)!)
 """
-    names = json.loads(subprocess.run([swift, "-e", lookup, *expected.values()],
-                       capture_output=True, text=True, check=True, timeout=45).stdout)
-    return {src: names[ps] for src, ps in expected.items()
-            if ps in names and src != names[ps]}
+    try:
+        return json.loads(subprocess.run([swift, "-e", lookup], input=json.dumps(requested),
+                          capture_output=True, text=True, check=True, timeout=45).stdout)
+    except (OSError, subprocess.SubprocessError):
+        if expected:  # Keep the strict check for embedded faces.
+            raise
+        print("CoreText aliases unavailable; inspect system font substitution.", file=sys.stderr)
+        return {}
 
 
 def postscript(fonts):
@@ -157,11 +181,8 @@ def inspect(source, folder, extra_fonts=()):
     expected = postscript(fonts)
     issues = pdf_fonts(paths["pdf"], expected)
     notes = static_show.warnings(source)
-    aliases = local_aliases(expected)
-    with tempfile.TemporaryDirectory() as left, tempfile.TemporaryDirectory() as right:
-        check_pages(render_copy(source, Path(left), aliases),
-                    render_copy(paths["editable"], Path(right), aliases),
-                    paths["show"], info["page_count"])
+    aliases = local_aliases(expected, fonts["explicit_families"])
+    check_pages(source, paths["editable"], paths["show"], info["page_count"], aliases)
     if sha256(source) != info["source_sha256"] or any(
             sha256(path) != before[key] for key, path in paths.items()):
         raise ValueError("Files changed during verification")
@@ -204,7 +225,8 @@ def build(source, folder, extra_fonts=()):
         editable = root / FILES["editable"]
         fonts = portable_fonts.embed(source, editable, extra_fonts)
         with tempfile.TemporaryDirectory() as tmp_render:
-            render = render_copy(editable, Path(tmp_render), local_aliases(postscript(fonts)))
+            aliases = local_aliases(postscript(fonts), fonts["explicit_families"])
+            render = render_copy(editable, Path(tmp_render), aliases)
             static_show.export(render, root / FILES["show"], root / FILES["pdf"])
         record = inspect(source, root, extra_fonts)
         if any(record[k] != v for k, v in original.items()):

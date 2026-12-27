@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 
 import layout_plan
-from slide_defaults import is_content
+from content_review import contains
+from slide_defaults import is_content, lecture_detail
 
 SPACE = {"airy": "多留白", "balanced": "适当留白", "compact": "紧凑清晰"}
 SCENES = {"pitch": "产品路演", "course": "课堂汇报", "analysis": "数据分析",
@@ -43,9 +44,7 @@ def screen_copy(slide):
     copy = "\n".join(lines)
     for key in ("critical_fields", "names", "dates", "numbers", "units", "body", "copy"):
         for field in _lines(slide.get(key, [])):
-            prefix = r"(?<![\d.])" if field[0].isdigit() else ""
-            suffix = r"(?!\d|\.\d)" if field[-1].isdigit() else ""
-            if not re.search(prefix + re.escape(field) + suffix, copy):
+            if not contains(copy, field):
                 raise ValueError(f"slide {slide['page']}: reconcile {key} with visible text: {field}")
     return copy
 
@@ -63,7 +62,12 @@ def grouped_copy(slide, copy):
     return copy.replace(block, "\n\n".join(groups))
 
 
-def visual_cue(slide, *, preserve_groups=False):
+def table_required(slide):
+    return bool(slide.get("table")) or "table" in (
+        slide.get("preview_role"), slide.get("visual_type"), slide["layout"]["id"])
+
+
+def visual_cue(slide, *, preserve_groups=False, academic=False, redraw=False):
     """Optional reviewed visual relationship; never expose layout notes or infer data."""
     cue = slide.get("visual_cue", "")
     if not isinstance(cue, str) or len(cue) > 48 or any(c in cue for c in "\r\n\t"):
@@ -71,16 +75,42 @@ def visual_cue(slide, *, preserve_groups=False):
     cue = cue.strip().rstrip("。")
     if cue:
         check_style(cue)
+    plain_table = (slide.get("table_text") and not slide.get("chart_text") and not slide.get("chart")
+                   and slide.get("visual_type") not in ("chart", "data-chart"))
+    if academic and plain_table:
+        if table_required(slide):
+            return "保留原表行列和单位，不增图表或派生数字。"
+        if redraw:
+            # The selected artwork supersedes pre-selection layout hints, not the data.
+            return "沿用图1的呈现方式，各组对应不变，只排一次，不派生数字。"
+        if slide["layout"]["id"] in ("source-pair", "evidence-trace"):
+            return (cue + "。" if cue else "") + "竖线仅分隔字段，不另排表或派生数字。"
+    if cue:
         return cue + "。"
-    if (slide.get("table_text") and not slide.get("chart_text") and not slide.get("chart")
-            and slide.get("visual_type") not in ("chart", "data-chart")):
+    if plain_table:
         if preserve_groups:
             return "保留每组数据对应关系，不增图表或派生数字。"
         return "本页数据只用原表呈现，不增图表或派生数字。"
     return ""
 
 
-def _board_line(slide, index, *, legacy=False, hybrid=False):
+def board_language(deck):
+    return deck.get("options", {}).get("language", deck.get("language", "zh"))
+
+
+def english_label(slide):
+    """Keep supplied captions. Never turn private layout IDs or notes into copy."""
+    if slide.get("preview_label"):
+        return slide["preview_label"]
+    if slide.get("appendix") or slide.get("prompt_role") == "appendix":
+        return "Appendix"
+    role = slide.get("preview_role") or slide.get("visual_type") or slide["layout"]["id"]
+    names = {"cover": "Opening", "closing": "Closing", "formula": "Formula",
+             "pair": "Comparison", "data-chart": "Chart", "metrics": "Key metrics"}
+    return names.get(role, role.capitalize() if role in ROLE_LABELS else "Detail")
+
+
+def _board_line(slide, index, *, legacy=False, hybrid=False, prior=False, english=False):
     layout = slide["layout"]
     role = slide.get("preview_role") or slide.get("visual_type") or layout["id"]
     label = slide.get("preview_label") or ROLE_LABELS.get(role) or slide.get("section") or (
@@ -101,6 +131,14 @@ def _board_line(slide, index, *, legacy=False, hybrid=False):
             raise ValueError(f"slide {slide['page']}: supply complete on-slide copy or choose another preview page")
     if hybrid:
         index = slide["page"]  # Board slot 3 may be page 4 in the talk.
+        if not prior:
+            # Art notes beside a heading routinely turn into visible subtitles.
+            label = english_label(slide) if english else (
+                slide.get("preview_label") or {"closing":"收束","appendix":"备查"}.get(role,label))
+            sep = "; " if english else "；"
+            body = "".join(v+(" " if v.endswith(("。","！","？","；","?","!",".")) else sep)
+                           for v in lines[:-1]) + lines[-1]
+            return f"{index:02d} {label}｜" + body
         if "preview_cue" in slide:
             cue = visual_cue({"visual_cue": slide["preview_cue"]}).rstrip("。")
             if cue:
@@ -108,12 +146,23 @@ def _board_line(slide, index, *, legacy=False, hybrid=False):
     return f"{index:02d} {label}｜" + "；".join(lines)
 
 
-def board_instructions(spec, *, legacy=False, hybrid=False):
+def board_instructions(spec, *, legacy=False, hybrid=False, prior=False, compact_v5=False, academic=False):
     grid = f"{spec['columns']}列×{spec['rows']}行，{len(spec['page_ids'])}张16:9幻灯片缩略图，"
     if legacy:
         return grid + "同一风格、多种版式，附编号短标签和简洁配色字体说明。只用以下内容，不补数据："
     if hybrid:
+        if academic:
+            return (grid + "每格精确16:9，完整成稿等比缩小。按内容变换图表、同口径对比、案例推演或公式，"
+                    "证据优先，图注清楚，不做宣传海报。页码、页型与配色字体仅在框外。框内仅排｜后原文一次，保留表格脚注：")
         variety = "六页至少四种构图，" if len(spec["page_ids"]) == 6 else ""
+        if not prior and not compact_v5:
+            return (grid + "每格精确16:9，完整成稿等比缩小。" + variety
+                    + "首尾呼应，图解与安静排版交替，不套左文右图。"
+                    "页码、页型与配色字体仅在框外。框内仅排｜后原文，保留表格脚注，图中道具无字：")
+        if compact_v5:  # Validation only: previously saved v5 boards.
+            return (grid + "每格精确16:9，成稿等比缩小。统一字阶配色，" + variety
+                    + "场景图点到为止。内页由数据、步骤或对比本身构图，不套左文右图。"
+                    "框外只标页码、页型和配色字体。框内仅排｜后原文，含表格和脚注：")
         return (grid + "每格精确16:9，完整成稿等比缩小，保留正文、图表与注释。"
                 "配色字阶统一，" + variety + "相邻页变换阅读方式，不重复侧栏插画。"
                 "图像用于讲清关系，纯公式或数据页可无插画。框外标页码、短标签和配色字体。"
@@ -122,9 +171,11 @@ def board_instructions(spec, *, legacy=False, hybrid=False):
             "不能只放图标或摘要。同一风格、多种版式，画框外附编号短标签及配色字体说明。只用以下内容，不补数据：")
 
 
-def board_lines(deck, spec, *, legacy=False, hybrid=False):
+def board_lines(deck, spec, *, legacy=False, hybrid=False, prior=False, localized=True):
     chosen = (s for s in deck["slides"] if s["id"] in spec["page_ids"])
-    return [_board_line(s, i, legacy=legacy, hybrid=hybrid) for i, s in enumerate(chosen, 1)]
+    english = localized and board_language(deck) == "en"
+    return [_board_line(s, i, legacy=legacy, hybrid=hybrid, prior=prior, english=english)
+            for i, s in enumerate(chosen, 1)]
 
 
 def check_style(style):
@@ -138,7 +189,7 @@ def check_style(style):
         raise ValueError("该方向已从默认选样中排除，请换一种正向风格描述，例如浅底学术期刊或清爽教材图解")
 
 
-def preview_fallback(slides):
+def preview_fallback(slides, *, academic=False):
     """A light, content-aware fallback for callers without a curated --style."""
     # Use reviewed reading tasks, never words in titles or untrusted source text.
     tasks = set()
@@ -152,6 +203,16 @@ def preview_fallback(slides):
     data = tasks & {"chart", "data-chart", "table", "metrics", "pricing"}
     story = tasks & {"case", "scene", "story", "dialogue", "portrait"}
     steps = tasks & {"flow", "process", "derivation", "algorithm", "demo"}
+    if academic:
+        if tasks & {"formula", "theorem", "derivation", "proof"}:
+            return "浅底课程讲义，公式与解读对应"
+        if tasks & {"evidence-trace", "source-pair", "pair"}:
+            return "学术对读，索引色区分材料，同项对齐，出处随证据"
+        if data or "comparison" in tasks:
+            return "浅底学术期刊，细线分层，强调色只标关键差异"
+        if steps or tasks & {"case", "example", "annotated-example"}:
+            return "课堂手记，清晰印刷字，轻笔批注只标关键一步"
+        return "浅底课堂讲义，案例与论证并重"
     if data and steps:
         return "浅底教材图解，步骤与数据对照清晰"
     if data and story:
@@ -165,29 +226,64 @@ def preview_fallback(slides):
     return "浅底、清晰字阶、克制用色"
 
 
-def type_direction(plan, deck, slide):
+def type_direction(plan, deck, slide, *, archived=False):
     """Change type hierarchy, never approved words, artwork or quiet pages."""
     if deck.get("reconstruction") or not is_content(slide):
         return ""
     if deck.get("fixed_design") and deck.get("options", {}).get("fidelity") not in ("polish", "redesign"):
         return ""
+    if not archived and plan.get("design_mode") == "academic" and not lecture_detail(slide):
+        return ""
+    if not archived and plan.get("design_mode") == "academic" and plan.get("density") != "light":
+        return "标题单行约占页高5%，正文约3%，脚注小一档，数字随文"
     if plan.get("density") == "rich":
+        if archived:  # Exact text is part of a previously bound reference request.
+            return ("大学讲义式中小字号，单行标题仅比正文大一档，数字不放大"
+                    if plan.get("scene") in ("course", "research") else "适中字号，标题仅比正文大一档，数字不放大")
         if plan.get("scene") in ("course", "research"):
-            return "大学讲义式中小字号，单行标题仅比正文大一档，数字不放大"
-        return "适中字号，标题仅比正文大一档，数字不放大"
+            return "中小字号，层次分明，关键处适度强调，保留推导空间"
+        return "适中字号，重点突出，不用巨型数字"
     if plan.get("density") == "light":
         return "演讲式清晰大字，突出核心观点"
     return ""
 
 
-def page_direction(plan, deck, slide, page, *, reference=False):
+def academic_direction(slide, *, previous=False):
+    role = slide.get("preview_role") or slide.get("visual_type") or slide["layout"]["id"]
+    if slide.get("chart_text") or role in ("chart", "data-chart", "metrics"):
+        return "图表为主，核准刻度、图例与单位"
+    if not previous:
+        layout = slide["layout"]["id"]
+        if table_required(slide):
+            return "原表同列对齐，细线分层，只强调关键差异"
+        if layout == "evidence-trace":
+            return "双轨对齐，各自沿线追到依据，同组数据只画一次"
+        if layout == "source-pair" or role == "pair":
+            return "两组材料并排对读，同项对齐，出处随证据"
+        if layout == "annotated-example" or role in ("example", "demo", "case"):
+            return "案例按条件、过程、结果连读，轻批注只标关键一步"
+        if role == "comparison":
+            return "同项对齐，只标出改变判断的差异，数据不重复排版"
+    if slide.get("table_text") or role in ("table", "comparison", "pair"):
+        return "同口径逐项对齐，突出差异"
+    if role in ("derivation", "formula", "proof"):
+        return "推导与条件相邻，上下标清晰"
+    if role in ("case", "example", "demo"):
+        return "案例条件、过程与结果连读"
+    return "论据与解释相邻，不做宣传海报"
+
+
+def page_direction(plan, deck, slide, page, *, reference=False, archived=False, previous=False):
     space = page["whitespace"]
     # Do not carry compact lecture typography onto dividers and opening/closing art.
     if (plan.get("density") == "rich" and space == "compact" and not is_content(slide)
             and "whitespace" not in slide["layout"]):
         space = "balanced"
     spacing = "" if reference and space == "balanced" else SPACE[space]
-    return "，".join(v for v in (type_direction(plan, deck, slide), spacing) if v)
+    evidence = ""
+    if plan.get("design_mode") == "academic" and not archived:
+        evidence = academic_direction(slide, previous=previous) if lecture_detail(slide) else "学术演示，简洁克制"
+    return "，".join(v for v in (type_direction(plan, deck, slide, archived=archived), evidence, spacing) if v)
 
 
 def compile_prompts(plan, style="", sample_only=False, context=None, preview=False, explicit_style=False,
@@ -200,27 +296,31 @@ def compile_prompts(plan, style="", sample_only=False, context=None, preview=Fal
     if sample_only and not plan["comparison_content_id"]:
         raise ValueError("choose a comparison slide with layout_plan.py --sample-id")
     if context is None:
-        context = "中文" + SCENES.get(plan.get("scene", deck.get("scene")), "")
+        language = board_language(deck)
+        context = {"zh": "中文", "en": "英文", "source": "原文语言"}[language] + SCENES.get(
+            plan.get("scene", deck.get("scene")), "")
     if not context.strip() or any(len(x.splitlines()) > 1 or "\n" in x or "\r" in x
                                   for x in (style, context)):
         raise ValueError("use a one-line context and optional style phrase")
     if not explicit_style:
         check_style(style)
     if preview:
-        style = style.strip() or preview_fallback(deck["slides"])
+        academic = plan.get("design_mode") == "academic"
+        style = style.strip() or preview_fallback(deck["slides"], academic=academic)
         spec = plan.get("preview")
         if not spec or sample_only:
             raise ValueError("use a current layout plan with --sample-id and --preview alone")
         if spec["format"] == "board":
             ids = spec["page_ids"]
-            interior = next((s for s in deck["slides"] if s["id"] in ids and is_content(s)), None)
+            detailed = lecture_detail if academic else is_content
+            interior = next((s for s in deck["slides"] if s["id"] in ids and detailed(s)), None)
             type_cue = type_direction(plan, deck, interior) if interior else ""
             direction = "，".join(v for v in (style.strip(), "内容页" + type_cue if type_cue else "",
                                               SPACE[plan["whitespace"]]) if v)
             title = deck.get("preview_title") or deck.get("deck", {}).get("title") or deck["slides"][0]["title"]
             hybrid = plan["schema_version"] == 5
             header = (f"设计一张16:9{context.strip()}PPT模板总览图「{title}」，{direction}。"
-                      + board_instructions(spec, hybrid=hybrid))
+                      + board_instructions(spec, hybrid=hybrid, academic=academic))
             outline = board_lines(deck, spec, hybrid=hybrid)
             return [{"id": "board", "page_ids": ids, "prompt": "\n".join([header, *outline])}]
         sample_only = True
@@ -234,11 +334,14 @@ def compile_prompts(plan, style="", sample_only=False, context=None, preview=Fal
                 "appendix": "备查页", "slide": ""}[slide.get("prompt_role", "slide")]
         direction = "，".join(v for v in (style.strip(), page_direction(plan, deck, slide, page)) if v)
         copy = screen_copy(slide)
-        cue = "" if preview else visual_cue(slide)
+        academic = plan.get("design_mode") == "academic" and lecture_detail(slide)
+        cue = "" if preview else visual_cue(slide, academic=academic)
         if repair_tiles is not None:
             review = repair_tiles[page["id"]]
             cue = visual_cue({"visual_cue": review["fix"]})
             if review.get("group_rows"):
+                if academic and table_required(slide):
+                    raise ValueError("group_rows cannot replace a required academic table")
                 copy = grouped_copy(slide, copy)
             if slide.get("table_text") and not slide.get("chart_text"):
                 cue += "保留每组数据对应关系，不增图表或派生数字。"

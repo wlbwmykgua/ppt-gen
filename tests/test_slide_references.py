@@ -69,6 +69,21 @@ class SlideReferenceTests(unittest.TestCase):
         self.index = output / "index.json"
         return json.loads((output / "index.json").read_text(encoding="utf-8"))["pages"]
 
+    def test_body_never_inherits_custom_cover_or_outro(self):
+        pages=self.plan["pages"]
+        self.slides[0]["prompt_role"]="cover"
+        self.slides[-1]["prompt_role"]="closing"
+        for item in (pages[0],pages[3],pages[-1]):
+            item["layout_id"]="journey"
+        self.slides[3]["visual_type"]="table"
+        frames={"s1","s2","s6","s8"}
+        anchor=slide_references.anchor_for
+        self.assertEqual(anchor(pages[3],self.plan,frames,{},self.slides),"s2")
+        self.assertEqual(anchor(pages[3],self.plan,frames,{}),"s1")  # archived indexes
+        self.assertEqual(anchor(pages[3],self.plan,frames,{"s4":"s6"},self.slides),"s6")
+        with self.assertRaisesRegex(ValueError,"anchor"):
+            anchor(pages[3],self.plan,{"s1","s8"},{},self.slides)
+
     def test_original_pixels_and_page_copy(self):
         pages = self.export()
         candidate = self.options["candidates"][1]
@@ -189,6 +204,7 @@ class SlideReferenceTests(unittest.TestCase):
         outline.write_text(json.dumps(deck), encoding="utf-8")
         old = layout_plan.from_file(outline, "balanced", "s2")
         cue = slide_prompts.type_direction(old, deck, self.slides[3])
+        old.pop("design_mode")
         old.pop("density")
         old.pop("scene")
         self.plan = old
@@ -197,6 +213,62 @@ class SlideReferenceTests(unittest.TestCase):
         payload = slide_references.request(self.index, "s4")
         self.assertNotIn(cue, payload["prompt"])
         self.assertTrue(payload["prompt"].startswith(slide_references.ADAPT + "，只呈现以下原文："))
+
+    def test_rich_references_replay_previous_policy_without_changing_copy(self):
+        from unittest.mock import patch
+        outline = Path(self.plan["outline"]["path"])
+        deck = dict(json.loads(outline.read_bytes()), scene="course")
+        outline.write_text(json.dumps(deck), encoding="utf-8")
+        self.plan = layout_plan.from_file(outline, sample_id="s2")
+        self.options.update(layout_plan=self.plan, candidates=[self.board(k) for k in "CD"], selected_id="C")
+        bind = slide_references.bind
+        with patch.object(slide_references, "bind", side_effect=lambda *a: bind(*a, policy=2)):
+            self.export()
+        old = self.index
+        self.export()
+        for sid in ("s2", "s4"):
+            past = slide_references.request(old, sid)["prompt"].split("\n", 1)
+            current = slide_references.request(self.index, sid)["prompt"].split("\n", 1)
+            self.assertEqual(past[1], current[1])
+            self.assertEqual(past[0] == current[0], sid == "s2")
+
+    def test_academic_comparison_respects_actual_selection_and_replays_policy_three(self):
+        from unittest.mock import patch
+        outline = Path(self.plan["outline"]["path"])
+        rows = ["范围 | 覆盖率 | 出处 | 证据", "全选 | 8/9 | 27 页 | 解释", "撤下一讲 | 8/9 | 48 页 | 标注"]
+        s = self.slides[1]
+        s.update(table_text=rows, body_copy=[], footer="覆盖率不是准确率",
+                 visual_cue="用旧布局分列", layout=dict(s["layout"], id="comparison"))
+        for mode in ("single", "board"):
+            with self.subTest(mode=mode):
+                deck = dict(schema_version=1, slides=self.slides, scene="course", preview_format=mode)
+                outline.write_text(json.dumps(deck))
+                self.plan = layout_plan.from_file(outline, sample_id="s2")
+                if mode == "board":
+                    candidate = self.board("M")
+                else:
+                    tile = self.options["candidates"][0]["preview_tiles"][1]
+                    entry, = slide_prompts.export(self.plan, self.root/"single", preview=True)
+                    candidate = dict(id="S", hard_gate="passed", image=tile["path"], sha256=tile["sha256"],
+                                     original_source=tile["path"], original_sha256=tile["sha256"],
+                                     width=288, height=162, prompt_file=entry["prompt_file"],
+                                     prompt_sha256=entry["prompt_sha256"])
+                self.options.update(layout_plan=self.plan, candidates=[candidate], selected_id=candidate["id"])
+                bind = slide_references.bind
+                with patch.object(slide_references, "bind", side_effect=lambda *a: bind(*a, policy=3)):
+                    self.export()
+                old = self.index
+                self.export()
+                prior = slide_references.request(old, "s2")
+                current = slide_references.request(self.index, "s2")
+                self.assertIn(s["visual_cue"], prior["prompt"])
+                header, copy = current["prompt"].split("\n", 1)
+                self.assertNotIn(s["visual_cue"], header)
+                self.assertNotIn("只用原表", header)
+                self.assertEqual(copy, slide_prompts.screen_copy(s))
+                self.assertEqual(copy.count("8/9"), 2)
+                self.assertEqual(sha256(Path(prior["referenced_image_paths"][0])),
+                                 sha256(Path(current["referenced_image_paths"][0])))
 
     def test_seed_requires_no_board_and_remote_permission(self):
         path = self.root / "seed-plan.json"

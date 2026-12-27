@@ -5,21 +5,25 @@ import argparse
 import io
 import json
 import math
+import re
 from copy import deepcopy
 from pathlib import Path
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
-from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_MARKER_STYLE, XL_TICK_MARK
 from pptx.enum.shapes import MSO_CONNECTOR
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.dml.color import RGBColor
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Pt, Emu
 from edit_probe import unique_keys, walk
 from offline_prepare import binding, check_binding
-from slide_roles import title_for
+from slide_roles import title_for, rounded_wide
+import native_math
 
 
 def element(tag, **attrs):
@@ -59,6 +63,54 @@ def merge_lines(slide, spec):
     frame.word_wrap = True
 
 
+def inline_math(slide, spec, page):
+    """Restore one verified, plain arithmetic span. Never flatten complex TeX."""
+    pool = by_id(slide)
+    left, image, right = [pool[i] for i in spec["ids"]]
+    if (image._element.tag != qn("p:pic") or not left.left < image.left < right.left
+            or not max(o.top for o in (left,image,right)) < min(o.top+o.height for o in (left,image,right))
+            or any(not o.has_text_frame or not o.text.strip() or len(o.text_frame.paragraphs)!=1
+                   for o in (left,right))):
+        raise ValueError("inline math requires adjacent text/picture/text on one line")
+    if any(o._element.xpath(".//a:hlinkClick | .//a:hlinkMouseOver | .//a:fld | .//a:br")
+           for o in (left,image,right)):
+        raise ValueError("preserve links, fields and manual breaks as separate objects")
+    if image.image.blob != check_binding(spec["image"]).read_bytes():
+        raise ValueError("inline formula image mismatch")
+    authority = json.loads(check_binding(spec["authority"]).read_text(encoding="utf-8"))
+    line = spec["text"]
+    copy = authority["slides"][page-1]
+    if (copy.get("page",page)!=page or line not in copy.get("body_copy",[])
+            or not line.startswith(left.text) or not line.endswith(right.text)):
+        raise ValueError("inline formula is not the approved line")
+    middle = line[len(left.text):-len(right.text)]
+    tex = check_binding(spec["tex"]).read_text(encoding="utf-8")
+    spans = re.findall(r"\$([^$]+)\$", tex)
+    def plain(s):
+        return "".join(s.split()).replace("−","-").replace(r"\div","÷").replace(r"\times","×")
+    num = r"[+-]?[0-9]+(?:\.[0-9]+)?"
+    if (len(spans)!=1 or "\\" in middle or not middle.isprintable()
+            or any(re.search(r"[\d.]\s+[\d.]", v) for v in (middle,spans[0]))
+            or plain(spans[0])!=plain(middle)
+            or not re.fullmatch(num+r"[÷×*/+-]"+num+"="+num,plain(middle))):
+        raise ValueError("not a matching simple arithmetic expression")
+    para = left.text_frame.paragraphs[0]
+    style = para.runs[-1]._r.find(qn("a:rPr"))
+    run = para.add_run()
+    if style is not None:
+        run._r.insert(0,deepcopy(style))
+    run.text = middle
+    for other in right.text_frame.paragraphs[0].runs:
+        para._p.insert_element_before(deepcopy(other._r),"a:endParaRPr")
+    left.width = right.left+right.width-left.left
+    if left.text!=line:
+        raise ValueError("inline formula would lose text")
+    adjust_text(left,spec)
+    run.font.size = Pt(spec["font_pt"])
+    discard(image)
+    discard(right)
+
+
 def bullet(p, color, glyph, distance, picture=None, size=285000):
     # Both picture and character bullets belong to the table paragraph, not to slide space.
     pp = p._p.get_or_add_pPr()
@@ -94,13 +146,35 @@ def anchor_cells(slide, spec):
             for j,cell in enumerate(row.cells,1):
                 if j not in fmt.get("columns",[j]):
                     continue
+                if "fill" in fmt:
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb=RGBColor.from_string(fmt["fill"])
+                if "border" in fmt:
+                    color = str(RGBColor.from_string(fmt["border"]))
+                    width = fmt.get("border_pt", .7)
+                    if type(width) not in (int, float) or not 0 < width <= 12:
+                        raise ValueError("border_pt must be a positive point width up to 12")
+                    props = cell._tc.get_or_add_tcPr()
+                    for pos, edge in enumerate(("lnL","lnR","lnT","lnB")):
+                        for old in props.findall(qn("a:"+edge)):
+                            props.remove(old)
+                        line = element("a:"+edge, w=int(Pt(width)))
+                        fill = element("a:solidFill")
+                        fill.append(element("a:srgbClr", val=color))
+                        line.append(fill)
+                        props.insert(pos, line)
                 for k in ("margin_left","margin_top","margin_right","margin_bottom"):
                     if k in fmt:
                         setattr(cell,k,Pt(fmt[k]))
                 for para in cell.text_frame.paragraphs:
+                    if "align" in fmt:
+                        cell.vertical_anchor=MSO_ANCHOR.MIDDLE
+                        para.alignment={"left":PP_ALIGN.LEFT,"center":PP_ALIGN.CENTER,"right":PP_ALIGN.RIGHT}[fmt["align"]]
                     if "line_pt" in fmt:
                         para.line_spacing=Pt(fmt["line_pt"])
                     for r in para.runs:
+                        if "text_color" in fmt:
+                            r.font.color.rgb=RGBColor.from_string(fmt["text_color"])
                         if "font_pt" in fmt:
                             r.font.size=Pt(fmt["font_pt"])
                         if "bold" in fmt:
@@ -165,6 +239,8 @@ def table_from_data(slide, spec):
     replace_objects(slide,obj,spec)
     if spec.get("style"):
         anchor_cells(slide,{"cells":[],**spec["style"],"table":obj.shape_id})
+        if "font_family" in spec["style"]:
+            adjust_text(obj, spec["style"])
     return obj
 
 
@@ -180,6 +256,104 @@ def connect(slide,spec):
     replace_objects(slide,obj,spec)
 
 
+def chart_details(graph, spec, source, values):
+    """Apply only explicit matches to the reference; never infer a scale or units."""
+    kind = spec["type"]
+    axes = {"axis_titles","value_bounds","axis_color","tick_marks","grid_pt"}
+    if kind == "pie" and (axes | {"gap_width","markers"}) & spec.keys():
+        raise ValueError("pie charts have no axes, bar spacing or line markers")
+    if "grid_pt" in spec:
+        w=spec["grid_pt"]
+        if type(w) not in (float,int) or not 0 < w <= 6:
+            raise ValueError("invalid grid_pt")
+        graph.value_axis.major_gridlines.format.line.width=Pt(w)
+    if "axis_color" in spec or "tick_marks" in spec:
+        for ax in (graph.category_axis,graph.value_axis):
+            if "axis_color" in spec:
+                ax.format.line.color.rgb=RGBColor.from_string(spec["axis_color"])
+            if "tick_marks" in spec:
+                if spec["tick_marks"] not in ("none","inside","outside","cross"):
+                    raise ValueError("unsupported tick_marks")
+                ax.major_tick_mark=getattr(XL_TICK_MARK,spec["tick_marks"].upper())
+    if "value_bounds" in spec:
+        if not isinstance(spec["value_bounds"],list) or len(spec["value_bounds"])!=2:
+            raise ValueError("value_bounds needs [min, max]")
+        lo,hi = spec["value_bounds"]
+        if (not all(type(v) in (int,float) and math.isfinite(v) for v in (lo,hi))
+                or lo >= hi or min(values) < lo or max(values) > hi
+                or (kind in ("bar","column") and not lo <= 0 <= hi)):
+            raise ValueError("value_bounds must contain every point and a bar chart's zero baseline")
+        graph.value_axis.minimum_scale = lo
+        graph.value_axis.maximum_scale = hi
+    if "gap_width" in spec:
+        gap=spec["gap_width"]
+        if kind not in ("bar","column") or type(gap) is not int or not 0 <= gap <= 500:
+            raise ValueError("gap_width is a bar or column percentage from 0 to 500")
+        graph.plots[0].gap_width=gap
+    if "markers" in spec:
+        markers=spec["markers"]
+        styles={s.name.lower():s for s in (XL_MARKER_STYLE.CIRCLE,XL_MARKER_STYLE.DIAMOND,
+                XL_MARKER_STYLE.SQUARE,XL_MARKER_STYLE.TRIANGLE,XL_MARKER_STYLE.X,XL_MARKER_STYLE.PLUS)}
+        if kind!="line" or not isinstance(markers,list) or len(markers)!=len(graph.series):
+            raise ValueError("supply one marker per line series")
+        for line,entry in zip(graph.series,markers):
+            if not isinstance(entry,list) or len(entry)!=2 or not isinstance(entry[0],str):
+                raise ValueError("each marker needs a style and size")
+            name,pt=entry
+            if name not in styles or type(pt) is not int or not 2 <= pt <= 72:
+                raise ValueError("unsupported marker or size")
+            line.marker.style=styles[name]
+            line.marker.size=pt
+            line.smooth=False
+    if "legend_position" in spec:
+        pos=spec["legend_position"]
+        if pos not in ("top","bottom","left","right"):
+            raise ValueError("unsupported legend_position")
+        graph.has_legend=True
+        graph.legend.position=getattr(XL_LEGEND_POSITION,pos.upper())
+        graph.legend.include_in_layout=False
+    def face(font):
+        if "font_family" in spec:
+            family=spec["font_family"]
+            if not isinstance(family,str) or not family.strip():
+                raise ValueError("supply a valid chart font family")
+            font.name=family
+            latin=font._rPr.find(qn("a:latin"))
+            ea=font._rPr.find(qn("a:ea"))
+            if ea is None:
+                latin.addnext(element("a:ea",typeface=family))
+            else:
+                ea.set("typeface",family)
+        if "font_color" in spec:
+            font.color.rgb=RGBColor.from_string(spec["font_color"])
+        if "font_pt" in spec:
+            font.size=Pt(spec["font_pt"])
+    if "font_family" in spec or "font_color" in spec:
+        face(graph.font)
+        if graph.has_legend:
+            face(graph.legend.font)
+        if kind!="pie":
+            for ax in (graph.category_axis,graph.value_axis):
+                face(ax.tick_labels.font)
+        if graph.plots[0].has_data_labels:
+            face(graph.plots[0].data_labels.font)
+    if "axis_titles" in spec:
+        if spec["axis_titles"] is not True:
+            raise ValueError("axis_titles requires verified source titles")
+        found=False
+        for ax,key in ((graph.category_axis,"category_title"),(graph.value_axis,"value_title")):
+            if key in source:
+                title=source[key]
+                if not isinstance(title,str) or not title.strip() or len(title.splitlines())!=1:
+                    raise ValueError("axis title needs a nonblank source label")
+                frame=ax.axis_title.text_frame
+                frame.text=title
+                face(frame.paragraphs[0].runs[0].font)
+                found=True
+        if not found:
+            raise ValueError("axis titles must be in the verified data")
+
+
 def chart_from_data(slide, spec):
     path=check_binding(spec["authority"])
     src=json.loads(path.read_text(encoding="utf-8"))
@@ -188,7 +362,7 @@ def chart_from_data(slide, spec):
     labels=src["categories"]
     if not labels or not all(isinstance(x,str) and x.strip() and not x.startswith("=") for x in labels):
         raise ValueError("invalid chart categories")
-    data=CategoryChartData()
+    data=CategoryChartData(number_format=spec.get("value_format","General"))
     data.categories=labels
     if not src["series"]:
         raise ValueError("empty chart")
@@ -199,17 +373,112 @@ def chart_from_data(slide, spec):
         data.add_series(series["name"],values)
     kind={"line":XL_CHART_TYPE.LINE_MARKERS,"column":XL_CHART_TYPE.COLUMN_CLUSTERED,
           "bar":XL_CHART_TYPE.BAR_CLUSTERED,"pie":XL_CHART_TYPE.PIE}[spec["type"]]
-    if spec["type"]=="pie" and len(src["series"])!=1:
-        raise ValueError("pie requires exactly one series")
+    values=[v for line in src["series"] for v in line["values"]]
+    if spec["type"]=="pie" and (len(src["series"])!=1 or min(values)<0 or max(values)<=0):
+        raise ValueError("pie requires one nonnegative series with a positive total")
     x,y,w,h=spec["box_emu"]
     if min(w,h)<=0 or min(x,y)<0:
         raise ValueError("invalid chart rectangle")
     obj=slide.shapes.add_chart(kind,x,y,w,h,data)
     obj.name=spec["name"]
-    obj.chart.has_legend=len(src["series"])>1
+    obj.chart.has_legend=len(src["series"])>1 or spec["type"]=="pie"
     obj.chart.has_title=False
+    if spec["type"] in ("bar","column"):
+        # Auto axes may start at 88% for a 90–93% comparison, exaggerating bar lengths.
+        axis=obj.chart.value_axis
+        if min(values)>=0:
+            axis.minimum_scale=0
+        elif max(values)<=0:
+            axis.maximum_scale=0
+        if spec["type"]=="bar":
+            obj.chart.category_axis.reverse_order=True
+        if spec.get("show_values"):
+            plot=obj.chart.plots[0]
+            plot.has_data_labels=True
+            plot.data_labels.show_value=True
+            plot.data_labels.number_format=spec.get("value_format","General")
+            plot.data_labels.font.size=Pt(spec.get("font_pt",14))
+    if "font_pt" in spec:
+        obj.chart.font.size=Pt(spec["font_pt"])
+    if "value_format" in spec and spec["type"]!="pie":
+        obj.chart.value_axis.tick_labels.number_format=spec["value_format"]
+    if "tick_step" in spec or "grid_color" in spec:
+        if spec["type"]=="pie":
+            raise ValueError("pie charts have no value axis")
+        axis=obj.chart.value_axis
+        if "tick_step" in spec:
+            step=spec["tick_step"]
+            if type(step) not in (float,int) or not math.isfinite(step) or step<=0:
+                raise ValueError("tick_step must be a positive number in source units")
+            axis.major_unit=step
+        if "grid_color" in spec:
+            axis.major_gridlines.format.line.color.rgb=RGBColor.from_string(spec["grid_color"])
+    if "line_pt" in spec:
+        if spec["type"]!="line" or not 0 < spec["line_pt"] <= 12:
+            raise ValueError("line_pt is a positive width for line charts only (max 12 pt)")
+        for line in obj.chart.series:
+            line.format.line.width=Pt(spec["line_pt"])
+    if "series_colors" in spec:
+        parts=list(obj.chart.series[0].points if spec["type"]=="pie" else obj.chart.series)
+        if len(parts)!=len(spec["series_colors"]):
+            raise ValueError("supply one color per series (per slice for pie charts)")
+        for item,color in zip(parts,spec["series_colors"]):
+            rgb=RGBColor.from_string(color)
+            if spec["type"]=="line":
+                item.format.line.color.rgb=rgb
+                item.marker.format.line.color.rgb=rgb
+                item=item.marker
+            item.format.fill.solid()
+            item.format.fill.fore_color.rgb=rgb
+    chart_details(obj.chart,spec,src,values)
     replace_objects(slide,obj,spec)
     return obj
+
+
+def check_chart(graph, source, spec=None):
+    """Compare the chart cache AND the editable sheet produced by CategoryChartData."""
+    series=source["series"]
+    labels=source["categories"]
+    part=graph.part.chart_workbook.xlsx_part
+    if (not part or [c.label for c in graph.plots[0].categories]!=labels
+            or [s.name for s in graph.series]!=[s["name"] for s in series]
+            or [list(s.values) for s in graph.series]!=[s["values"] for s in series]):
+        raise ValueError("chart labels, series or values changed on reopen")
+    with ZipFile(io.BytesIO(part.blob)) as z:
+        strings=["".join(si.itertext()) for si in ET.fromstring(z.read("xl/sharedStrings.xml"))]
+        sheet=ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+    # Verify cell addresses as well as order; no extra spreadsheet dependency.
+    expected={"A"+str(i):label for i,label in enumerate(labels,2)}
+    for j,s in enumerate(series,2):
+        col=""
+        while j:
+            j,digit=divmod(j-1,26)
+            col=chr(65+digit)+col
+        expected[col+"1"]=s["name"]
+        expected.update({col+str(i):v for i,v in enumerate(s["values"],2)})
+    cells={}
+    for cell in sheet.iterfind(".//{*}c"):
+        v=cell.findtext("{*}v")
+        if v is None or cell.find("{*}f") is not None:
+            raise ValueError("editable chart worksheet needs literal values")
+        cells[cell.get("r")]=strings[int(v)] if cell.get("t")=="s" else float(v)
+    if cells!=expected:
+        raise ValueError("editable worksheet differs from approved data")
+    if not spec:
+        return
+    if spec.get("axis_titles"):
+        for ax,key in ((graph.category_axis,"category_title"),(graph.value_axis,"value_title")):
+            if key in source and (not ax.has_title or ax.axis_title.text_frame.text!=source[key]):
+                raise ValueError("axis title changed on reopen")
+    if ("value_bounds" in spec and
+            [graph.value_axis.minimum_scale,graph.value_axis.maximum_scale]!=spec["value_bounds"]):
+        raise ValueError("value axis changed on reopen")
+    if "markers" in spec and [[s.marker.style.name.lower(),s.marker.size] for s in graph.series]!=spec["markers"]:
+        raise ValueError("line markers changed on reopen")
+    if "gap_width" in spec and graph.plots[0].gap_width!=spec["gap_width"]:
+        raise ValueError("bar gap changed on reopen")
+    if "legend_position" in spec and (not graph.has_legend or graph.legend.position.name.lower()!=spec["legend_position"]):
+        raise ValueError("legend position changed on reopen")
 
 
 def group(slide,spec):
@@ -281,6 +550,15 @@ def adjust_text(obj, spec):
 
 def adjust(obj, spec):
     """Local corrections are relative to the exact hash-bound base only."""
+    if "contain_picture" in spec:
+        if spec["contain_picture"] is not True or obj._element.tag != qn("p:pic") or any(
+                (obj.crop_top,obj.crop_bottom,obj.crop_left,obj.crop_right)):
+            raise ValueError("contain_picture needs an uncropped picture")
+        w,h = obj.image.size
+        scale = min(obj.width/w, obj.height/h)
+        obj.left += (obj.width-round(w*scale))//2
+        obj.top += (obj.height-round(h*scale))//2
+        obj.width,obj.height = round(w*scale),round(h*scale)
     if "dx_pt" in spec:
         obj.left += Pt(spec["dx_pt"])
     if "dy_pt" in spec:
@@ -318,7 +596,7 @@ def apply_adjustments(slide, items):
             raise ValueError("duplicate shape id")
         pool[obj.shape_id] = obj
     assigned = set()
-    allowed = {"id", "dx_pt", "dy_pt", "font_family", "latin_font_family", "font_scale", "picture_outline"}
+    allowed = {"id", "dx_pt", "dy_pt", "font_family", "latin_font_family", "font_scale", "picture_outline", "contain_picture"}
     for item in items:
         if not isinstance(item, dict) or set(item) - allowed or len(item) < 2:
             raise ValueError("invalid adjustment or unknown field")
@@ -372,8 +650,14 @@ def run(plan_path, out, report):
     if out.exists() or report.exists() or out.resolve()==report.resolve():
         raise ValueError("choose new output and evidence paths")
     prs=Presentation(src)
+    if plan.get("normalize_wide"):
+        # Only expand a canvas slightly truncated by inches-to-EMU rounding.
+        if not rounded_wide(prs.slide_width, prs.slide_height):
+            raise ValueError("not a rounded-down widescreen deck")
+        prs.slide_width = prs.slide_height * 16 // 9
     if len(prs.slides)!=len(plan["pages"]):
         raise ValueError("plan must cover all pages in order")
+    math_checks={}
     for i,(slide,page) in enumerate(zip(prs.slides,plan["pages"]),1):
         if page["page"]!=i or page["title"]!=title_for(slide._element,height=prs.slide_height)[0]:
             raise ValueError(f"page {i} identity mismatch")
@@ -384,6 +668,10 @@ def run(plan_path, out, report):
             pool[item["id"]].name=item["name"]
         for block in page.get("paragraphs",[]):
             merge_lines(slide,block)
+        for spec in page.get("inline_math",[]):
+            inline_math(slide,spec,i)
+        for spec in page.get("native_math",[]):
+            math_checks[i,spec["id"]]=native_math.replace(slide,spec,i)
         for spec in page.get("cells",[]):
             anchor_cells(slide,spec)
         for spec in page.get("tables",[]):
@@ -401,11 +689,24 @@ def run(plan_path, out, report):
             raise ValueError("corrupt output package")
     buf.seek(0)
     check=Presentation(buf)
+    if plan.get("normalize_wide") and check.slide_width*9 != check.slide_height*16:
+        raise ValueError("widescreen dimensions changed on reopen")
     pages=[]
     for page,slide in zip(plan["pages"],check.slides):
         stats=inventory(slide,check.slide_height)
         if stats["title"]!=page["title"]:
             raise ValueError("changed title")
+        for spec in page.get("inline_math",[]):
+            if by_id(slide)[spec["ids"][0]].text != spec["text"]:
+                raise ValueError("inline arithmetic changed on reopen")
+        if page.get("native_math"):
+            stats["verified_equations"]=len(page["native_math"])
+            for spec in page["native_math"]:
+                key=page["page"],spec["id"]
+                check_binding(spec["authority"])
+                obj=by_id(slide).get(spec["id"])
+                if obj is None or native_math.signature(obj)!=math_checks[key]:
+                    raise ValueError("equation or its bounds changed on reopen")
         for spec in page.get("groups",[]):
             if not set(spec["ids"]).issubset(stats["groups"][spec["name"]]):
                 raise ValueError("incomplete group")
@@ -421,8 +722,7 @@ def run(plan_path, out, report):
         for spec in page.get("charts",[]):
             source=json.loads(check_binding(spec["authority"]).read_text(encoding="utf-8"))
             graph=next(x.chart for x in slide.shapes if x.has_chart and x.name==spec["name"])
-            if [list(s.values) for s in graph.series]!=[s["values"] for s in source["series"]] or not graph.part.chart_workbook.xlsx_part:
-                raise ValueError("chart data or workbook missing on reopen")
+            check_chart(graph,source,spec)
         pages.append(stats)
     out.parent.mkdir(parents=True,exist_ok=True)
     report.parent.mkdir(parents=True,exist_ok=True)

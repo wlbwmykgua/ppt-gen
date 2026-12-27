@@ -24,7 +24,7 @@ from slide_roles import classify, title_for, P
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
-GOALS = ("auto", "report", "slides", "editable-deck", "speaker-notes", "revision",
+GOALS = ("auto", "report", "outline", "slides", "editable-deck", "speaker-notes", "revision",
          "classroom-pack", "embed-fonts")
 POLICIES = ("auto", "faithful", "verify-update")
 SLIDE_RE = re.compile(r"ppt/slides/slide(\d+)\.xml$")
@@ -374,7 +374,8 @@ def inspect_markdown(path: Path) -> dict[str, Any]:
 
 def inspect_file(path: Path) -> dict[str, Any]:
     try:
-        header = path.read_bytes()[:16]
+        with path.open("rb") as source:
+            header = source.read(16)
     except OSError as exc:
         return {"kind": "unknown", "inspection_error": str(exc)}
     if header.startswith(b"PK\x03\x04"):
@@ -407,9 +408,14 @@ def inspect_file(path: Path) -> dict[str, Any]:
         slides = outline.get("slides") if isinstance(outline, dict) else None
         if isinstance(slides, list) and slides and all(
             isinstance(s,dict) and isinstance(s.get("title"),str) and s["title"].strip()
-            and s.get("page",i)==i for i,s in enumerate(slides,1)
+            for s in slides
         ):
-            return {"kind":"json-outline", "page_count":len(slides),
+            ids = [s.get("id", f"slide-{i:03d}") for i,s in enumerate(slides,1)]
+            if (any(type(s.get("page", i)) is not int or s.get("page", i) != i
+                    for i,s in enumerate(slides,1)) or
+                    not all(isinstance(v, str) and v.strip() for v in ids) or len(set(ids)) != len(ids)):
+                return {"kind":"corrupt", "inspection_error":"Check outline page order and unique stable ids."}
+            return {"kind":"json-outline", "page_count":len(slides), "_outline": outline,
                     "headings":[{"level":1,"text":s["title"]} for s in slides]}
     try:
         sample = path.read_text(encoding="utf-8")
@@ -578,9 +584,15 @@ def recommend_route(records: list[dict[str, Any]], goal: str) -> dict[str, Any]:
     roles = {record.get("semantic_role") for record in existing}
     if goal == "report":
         return {"entry_phase": "report", "confidence": "high", "reason": "The requested goal is a report."}
+    if goal == "outline":
+        return {"entry_phase":"outline", "confidence":"high",
+                "reason":"Inspect or reorganize content only; do not proceed to style selection."}
     if goal == "speaker-notes":
         return {"entry_phase": "speaker-notes", "confidence": "high", "reason": "The requested goal is speaker notes."}
     if goal == "editable-deck":
+        if "outline" in roles and not kinds.intersection({"pptx-editable", "pptx-image-only"}):
+            return {"entry_phase":"template" if "template" in roles else "style-options",
+                    "confidence":"medium", "reason":"Review the supplied outline; keep its order and copy."}
         if "pptx-editable" in kinds:
             raster = any(k in ("image","mixed") for r in existing for k in r.get("page_kinds", []))
             return {"entry_phase": "editable-deck" if raster else "deck-revision", "confidence": "medium",
@@ -682,9 +694,24 @@ def seed_slides(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
                 for slide in slides
             ]
+    # A separate reference image or logo is not a replacement for an outline.
+    for record in sorted(records, key=authority_rank):
+        if "_outline" in record:
+            # Keep display data only, never another project's approvals, paths or instructions.
+            fields = ("id", "title", "subtitle", "body_copy", "footer", "source_footer",
+                      "labels", "table_text", "chart_text", "required_text", "critical_fields",
+                      "appendix", "prompt_role", "visual_type")
+            return [dict({"id": f"slide-{i:03d}", "body_copy": s.get("body", s.get("copy", [])),
+                          "footer": "", "critical_fields": [], "visual_type": ""},
+                         **{k:s[k] for k in fields if k in s},
+                         page=i, page_number=i, purpose="", speaker_takeaway="", data=None,
+                         source_ids=[f"src-{record['_input_index'] + 1:03d}"],
+                         source_path=record["path"], source_role=record["role"], claim_ids=[],
+                         claim_not_applicable_reason="Draft adapter seed; classify and map claims before final QA.")
+                    for i, s in enumerate(record["_outline"]["slides"],1)]
     for record in records:
         images = record.get("_images")
-        if images:
+        if images and record.get("semantic_role") != "template":
             return [
                 {
                     "page": index,
@@ -786,6 +813,7 @@ def seed_notes(records: list[dict[str, Any]], slides: list[dict[str, Any]]) -> l
             {
                 "page": slide["page_number"],
                 "page_number": slide["page_number"],
+                "id": slide["id"],
                 "title": slide.get("title", ""),
                 "target_seconds": target_seconds,
                 "expected_seconds": target_seconds,
@@ -890,6 +918,16 @@ def initialize_ledgers(
             "slides": notes,
         },
     }
+    if slides:
+        original = next((r["_outline"] for r in records if "_outline" in r and
+                         r["path"] == slides[0].get("source_path")), None)
+        if original:
+            draft = payloads["slide-copy-ledger.json"]
+            draft["provided_outline"] = True
+            settings = original.get("options")
+            language = (settings if isinstance(settings, dict) else {}).get("language", original.get("language"))
+            if language in ("zh", "en", "source"):
+                draft["options"] = {"language": language}
     outcomes: dict[str, Any] = {}
     for filename, payload in payloads.items():
         path = project_dir / filename

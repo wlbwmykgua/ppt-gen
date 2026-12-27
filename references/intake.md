@@ -22,7 +22,7 @@ python <skill-root>/scripts/source_adapter.py <project-dir> \
   --source-policy faithful --data-handling standard
 ```
 
-Inspect actual contents rather than extensions. Adopt the resulting `source-manifest.json`; do not regenerate valid upstream work. Preserve originals and hashes. If adapters initialize ledgers, review them before treating them as approved authority.
+Inspect contents, preserve originals and adopt `source-manifest.json`. JSON outlines seed stable IDs and display copy only. Reconcile each draft against the source, including tables, units and footers; confirm scope, rebuild approvals and set `options.language` (slide language, independent of speech). Treat a logo or style reference as `template`, not pages to reconstruct.
 
 If the request is only a topic or one sentence, save that exact wording to `sources/user-brief.md` and use it as the initial local source. For researched web/PDF authorities, create project-local evidence records containing title, canonical URL, retrieval time, and the relevant locator/summary; hash and append those records to `source-manifest.json`. A chat message, search result ID, or uncaptured URL is not a resumable source authority.
 

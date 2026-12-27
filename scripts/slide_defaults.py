@@ -13,15 +13,62 @@ SCENES = {
 DENSITIES = ("light", "standard", "rich", "reading")
 
 
-def resolve(data, defaults=None):
-    """Explicit project choices beat an opted-in profile, then scene defaults."""
-    scene = data.get("scene") or next(
-        k for k, (rx, _) in SCENES.items() if re.search(rx, data.get("brief", ""), re.I))
-    if scene not in SCENES:
+def scene_for(data, *, archived=False):
+    """Use the assignment and reviewed roles, not words on slides or the requested palette."""
+    brief = data.get("brief", "")
+    if not isinstance(brief,str):
+        raise ValueError("brief must be text")
+    if not archived and not data.get("scene"):
+        # Distinguish the requested deliverable from a rejected style or a case being studied.
+        brief = re.sub(r"(?:不要|别|不用|不需要|并非|不是|不做|避免|不想|不必|无需)\s*"
+                       r"(?:做成|当成|改成|像|模仿|做|按|是)?(?:一份|一个)?(?:商业|创业|融资|产品|项目)?"
+                       r"(?:路演|融资推介|产品发布会|商业计划书)|\b(?:not|no|avoid) (?:a )?(?:pitch deck|product launch)\b",
+                       "", brief, flags=re.I)
+        brief = re.sub(r"(?:产品|创业|融资)?路演(?:的)?(?:案例|复盘|分析|研究|示例)", "", brief)
+    scene = data.get("scene") or next(k for k, (rx, _) in SCENES.items() if re.search(rx, brief, re.I))
+    if not isinstance(scene,str) or scene not in SCENES:
         raise ValueError("unknown presentation scene")
+    if archived or data.get("scene"):
+        return scene
+    if re.search(r"路演|融资(?:推介|演练)|产品发布会|\b(?:pitch deck|product launch)\b", brief, re.I):
+        return "pitch"
+    if re.search(r"开题|组会(?!议)|答辩|文献综述|论文精读|学术报告|研究汇报|\b(?:journal club|paper review|research (?:talk|presentation)|thesis|dissertation|seminar)\b", brief, re.I):
+        return "course" if scene == "course" else "research"
+    if scene != "general":
+        return scene
+    if re.search(r"教学|授课|习题课|课件|课程设计|课堂笔记|\b(?:lecture|coursework|lesson plan)\b", brief, re.I):
+        return "course"
+    roles = set()
+    for s in data.get("slides") or []:
+        if isinstance(s, dict) and not s.get("appendix"):
+            for v in (s.get("visual_type"), s.get("preview_role"),
+                      (s["story"].get("role") if isinstance(s.get("story"), dict) else None),
+                      (s["layout"].get("id") if isinstance(s.get("layout"), dict) else None)):
+                if isinstance(v, str):
+                    roles.add(v.casefold())
+    if (roles & {"method", "methodology", "theorem", "derivation", "研究方法", "推导", "定理"}
+            and roles & {"experiment", "ablation", "proof", "limitations", "实验", "消融", "证明", "局限"}):
+        return "research"
+    return scene
+
+
+def design_mode(data, scene):
+    mode = data.get("design_mode", "auto")
+    if mode not in ("auto", "academic", "expressive"):
+        raise ValueError("design_mode must be auto, academic or expressive")
+    if data.get("fixed_design") or data.get("reconstruction"):
+        return "preserve"
+    if mode == "auto":
+        return "academic" if scene in ("course", "research") else "expressive"
+    return mode
+
+
+def resolve(data, defaults=None, *, archived=False):
+    """Explicit project choices beat an opted-in profile, then scene defaults."""
+    scene = scene_for(data, archived=archived)
     overrides = {**(defaults or {}), **{k: data[k] for k in ("density", "whitespace") if k in data},
                  **data.get("options", {})}
-    teaching = scene in ("course", "research")
+    teaching = scene in ("course", "research") or (not archived and design_mode(data, scene) == "academic")
     density = overrides.get("density", "rich" if teaching or scene == "analysis" else "standard")
     if density not in DENSITIES:
         raise ValueError("unknown presentation density")
@@ -31,5 +78,20 @@ def resolve(data, defaults=None):
 
 def is_content(slide):
     roles = (slide.get("prompt_role"), slide.get("preview_role"), slide.get("visual_type"),
-             (slide.get("layout") or {}).get("id"))
+             slide["layout"].get("id") if isinstance(slide.get("layout"),dict) else None)
     return not any(r in ("cover", "section", "divider", "transition", "closing") for r in roles)
+
+
+def lecture_detail(slide):
+    """Exclude intentional pauses and discussion prompts from density diagnostics."""
+    story = slide.get("story")
+    return is_content(slide) and not any(r in ("quiz", "discussion", "qa", "pause", "提问", "讨论",
+                                                 "cover", "section", "divider", "transition", "closing")
+        for r in (slide.get("prompt_role"), slide.get("preview_role"), slide.get("visual_type"),
+                  slide["layout"].get("id") if isinstance(slide.get("layout"),dict) else None,
+                  story.get("role") if isinstance(story, dict) else None))
+
+
+def dense_academic(data):
+    scene, density, _ = resolve(data)
+    return design_mode(data, scene) == "academic" and density in ("rich", "reading")

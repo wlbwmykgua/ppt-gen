@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from story_review import review
+from slide_defaults import dense_academic
 
 
 def string(value):
@@ -27,8 +28,12 @@ def normalize(text):
 
 def contains(text, anchor):
     anchor = normalize(anchor)
-    left = r"(?<![\d.−-])(?<!\d,)" if anchor[0].isdigit() else ""
-    right = r"(?!\d|[.,]\d)" if anchor[-1].isdigit() else ""
+    if not anchor:
+        return False
+    # A spaced unary sign is common in OCR. Keep decimals and thousands intact,
+    # without treating adjacent Chinese words as part of the number.
+    left = r"(?<![\d.−-])(?<!\d,)(?<![−-] )" if anchor[0].isdigit() else ""
+    right = r"(?!\d|[.,]\d|[eE][+−-]?\d)" if anchor[-1].isdigit() else ""
     return bool(re.search(left + re.escape(anchor) + right, normalize(text)))
 
 
@@ -98,7 +103,8 @@ def audit(baseline, ledger, *, manifest=None, notes=None, visible=None, embedded
     for name, items in (("notes", notes), ("visible", visible), ("embedded", embedded)):
         if items is not None and (not isinstance(items, list) or len(items) != len(slides)):
             raise ValueError(f"{name}: page count mismatch")
-    report = review(slides, ledger.get("scene", "general"), ledger.get("brief", ""))
+    report = review(slides, ledger.get("scene", "general"), ledger.get("brief", ""),
+                    detailed=dense_academic(ledger))
     errors = report["errors"]
     links, pending, omitted = {}, [], ledger.get("omitted_points", {})
     if not isinstance(omitted, dict) or not set(omitted) <= set(points):

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from PIL import Image, ImageOps
+from slide_defaults import is_content
 
 
 REDRAW = "以图1为原稿，高清复绘成一张16:9 PPT。保留构图、笔触和重点层级，文字与数字严格以本页原文为准："
@@ -14,10 +15,12 @@ ADAPT = "图1只参考视觉风格，不沿用它的文字或插图。按本页�
 SUBJECT = "图1是同一主体的视觉参考，保留外形、材质和配色，延续设计语言。按本页内容重新构图，16:9 PPT"
 
 
-def direction(slide, page, redraw, paired, plan, deck):
+def direction(slide, page, redraw, paired, plan, deck, *, policy=4):
     from slide_prompts import page_direction, visual_cue
 
-    cue = visual_cue(slide, preserve_groups=redraw and plan["schema_version"] == 5)
+    cue = visual_cue(slide, preserve_groups=redraw and plan["schema_version"] == 5,
+                     academic=policy >= 4 and plan.get("design_mode") == "academic",
+                     redraw=redraw)
     if redraw:
         header = PAIRED if paired else REDRAW
         if cue:
@@ -27,7 +30,7 @@ def direction(slide, page, redraw, paired, plan, deck):
     if role not in ("subject", "style"):
         raise ValueError("reference_kind must be style or subject")
     header = SUBJECT if role == "subject" else ADAPT
-    design = page_direction(plan, deck, slide, page, reference=True)
+    design = page_direction(plan, deck, slide, page, reference=True, archived=policy < 3, previous=policy < 4)
     if design:
         header += "，" + design
     return ("continuity" if role == "subject" else "adapt", role,
@@ -47,7 +50,7 @@ def checked_bytes(path, expected):
     return raw
 
 
-def artwork(candidate, spec):
+def _measured(candidate, spec):
     """Extract raw, measured evidence. These are inputs, not deliverable 16:9 slides."""
     source, sha = candidate.get("original_source"), candidate.get("original_sha256")
     if candidate.get("reference_basis") == "approved-preview":
@@ -82,6 +85,33 @@ def artwork(candidate, spec):
     return frames, source, sha
 
 
+def artwork(candidate, spec):
+    """Use unscaled frame sources for redraw and the newest whole board for style."""
+    frames, source, sha = _measured(candidate, spec)
+    history = [step for step in candidate.get("rebuild_history", []) if step.get("frame_sources") == 1]
+    if history and candidate.get("reference_basis") != "approved-preview":
+        # Only a new-style rebuild has frame-level provenance. Leave archived indices
+        # reproducible. Do not read an obsolete repair superseded by a later one.
+        originals, _, _ = _measured(history[0], spec)
+        latest = {}
+        for step in history:
+            if [item["id"] for item in step["replacements"]] != step["replaced_ids"]:
+                raise ValueError("repaired page IDs differ from their sources")
+            latest.update({item["id"]: item for item in step["replacements"]})
+        for sid, item in latest.items():
+            if sid not in frames:
+                raise ValueError("unknown repaired page ID")
+            with Image.open(io.BytesIO(checked_bytes(item["path"], item["sha256"]))) as im:
+                frame = ImageOps.exif_transpose(im).convert("RGBA")
+            proof = frames[sid]
+            fitted = ImageOps.pad(frame, proof.size, Image.Resampling.LANCZOS, color=frame.getpixel((0, 0)))
+            if fitted.tobytes() != proof.tobytes():
+                raise ValueError(f"{sid}: repaired artwork does not match its preview")
+            originals[sid] = frame
+        frames = originals
+    return frames, source, sha
+
+
 def select(plan, options_path):
     raw = options_path.read_bytes()
     options = json.loads(raw)
@@ -111,7 +141,7 @@ def select(plan, options_path):
     return frames, binding
 
 
-def anchor_for(page, plan, frames, overrides):
+def anchor_for(page, plan, frames, overrides, slides=None):
     sid = page["id"]
     if sid in frames:
         return sid
@@ -119,6 +149,22 @@ def anchor_for(page, plan, frames, overrides):
         return overrides[sid]
     # Do not let a mascot, end card or cover become the default for a new reading task.
     candidates = [p for p in plan["pages"] if p["id"] in frames]
+    if slides is not None:
+        def source(p):
+            return slides[p["page"]-1]
+        def task(s):
+            return s.get("preview_role") or s.get("visual_type") or s["layout"]["id"]
+        target=source(page)
+        if is_content(target):
+            candidates=[p for p in candidates if is_content(source(p))]
+        if candidates:
+            def priority(p):
+                other=source(p)
+                return (bool(other.get("appendix"))!=bool(target.get("appendix")),
+                        task(other)!=task(target), p["layout_id"]!=page["layout_id"],
+                        p["whitespace"]!=page["whitespace"], abs(page["page"]-p["page"]))
+            return min(candidates,key=priority)["id"]
+    # Reproduce pre-policy indexes against their original layout-only rule.
     same = [p for p in candidates if p["layout_id"] == page["layout_id"]]
     if not same:
         same = [p for p in candidates if p["layout_id"] not in ("cover", "section", "closing")]
@@ -128,7 +174,7 @@ def anchor_for(page, plan, frames, overrides):
                                     abs(page["page"] - p["page"])))["id"]
 
 
-def bind(plan, entries, output, options_path, mode, anchors, *, write=True):
+def bind(plan, entries, output, options_path, mode, anchors, *, write=True, policy=4):
     frames, binding = select(plan, options_path)
     pages = {p["id"]: p for p in plan["pages"]}
     overrides = {}
@@ -144,10 +190,14 @@ def bind(plan, entries, output, options_path, mode, anchors, *, write=True):
     if deck.get("data_handling", "standard") != "standard":
         raise ValueError("this outline disallows remote references")
     slides = deck["slides"]
+    if policy not in (1, 2, 3, 4):
+        raise ValueError("unknown reference selection policy")
+    if policy >= 2:
+        binding["reference_policy"]=policy
     sources = {}
     for entry in entries:
         sid = entry["id"]
-        anchor = anchor_for(pages[sid], plan, frames, overrides)
+        anchor = anchor_for(pages[sid], plan, frames, overrides, slides if policy >= 2 else None)
         redraw = sid == anchor
         if anchor not in sources:
             # Never use a ledger-supplied ID as a filesystem component.
@@ -157,7 +207,7 @@ def bind(plan, entries, output, options_path, mode, anchors, *, write=True):
             sources[anchor] = (file, buf.getvalue())
         file, raw = sources[anchor]
         slide = slides[entry["page"]-1]
-        route, role, header = direction(slide, pages[sid], redraw, paired, plan, deck)
+        route, role, header = direction(slide, pages[sid], redraw, paired, plan, deck, policy=policy)
         if role == "subject" and sid not in overrides:
             raise ValueError(f"{sid}: specify --anchor for the exact recurring subject")
         refs = [dict(path=str(file.resolve()), sha256=digest(raw), role=role)]
@@ -187,7 +237,7 @@ def request(index_path, sid):
     entry, = [p for p in compile_prompts(plan) if p["id"] == sid]
     actual, = [p for p in index["pages"] if p["id"] == sid]
     expected = bind(plan, [entry], index_path.parent, Path(binding["path"]),
-                    binding["mode"], binding["anchors"], write=False)
+                    binding["mode"], binding["anchors"], write=False, policy=binding.get("reference_policy",1))
     prompt = entry.pop("prompt")
     if binding != expected or any(actual[k] != v for k, v in entry.items()):
         raise ValueError(f"{sid}: reference mapping changed")

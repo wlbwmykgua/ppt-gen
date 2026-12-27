@@ -17,6 +17,34 @@ CLI_DELIVERABLE_ROLES = {
 }
 
 
+STAGES = [
+    "brief",
+    "report",
+    "outline",
+    "style-options",
+    "template",
+    "image-deck",
+    "editable-deck",
+    "deck-revision",
+    "speaker-notes",
+    "qa-package",
+]
+DELIVERABLE_STAGE = {
+    "report-docx": "report",
+    "outline": "outline",
+    "style-options": "style-options",
+    "template-overview": "template",
+    "slide-images": "image-deck",
+    "image-pptx": "image-deck",
+    "editable-pptx": "editable-deck",
+    "revised-pptx": "deck-revision",
+    "speaker-notes-docx": "speaker-notes",
+    "ppt-notes": "speaker-notes",
+    "classroom-pack": "qa-package",
+    "qa-report": "qa-package",
+}
+
+
 def needs_baseline(state, role):
     """Don't re-author imported QA, conversion, notes-only work, or old projects."""
     if not isinstance(state, dict):

@@ -24,6 +24,9 @@ def review(record, dest, inspected=False):
     for page in plan["pages"]:
         for source in page.get("charts",[])+page.get("tables",[]):
             check_binding(source["authority"])
+        for spec in page.get("inline_math",[]):
+            for key in ("authority","image","tex"):
+                check_binding(spec[key])
     dest.mkdir(parents=True,exist_ok=True)
     configure_cache(dest/"render-cache")
     renders=[render_pages(f) for f in (before,after)]
@@ -42,15 +45,29 @@ def review(record, dest, inspected=False):
         current=inventory(book.slides[i],book.slide_height)
         if current!=data["pages"][i] or new.title!=old.title or page["title"]!=new.title:
             raise ValueError(f"page {i+1}: structure or title drift")
-        if not page.get("charts") and not page.get("tables"):
-            def content(s):
-                return Counter(compact_text(v) for v in s.visible_text.splitlines() if v.strip())
-            if content(old)!=content(new):
-                raise ValueError(f"page {i+1}: unexplained copy change")
+        def content(s):
+            return Counter(compact_text(v) for v in s.visible_text.splitlines() if v.strip())
+        expected = content(old)
+        for spec in page.get("inline_math",[]):
+            left, _, right = spec["ids"]
+            for sid in (left, right):
+                expected[compact_text(old.text_objects[f"shape-{sid}"])] -= 1
+            expected[compact_text(spec["text"])] += 1
+        for spec in page.get("tables",[])+page.get("charts",[]):
+            for sid in spec.get("replace_ids",[]):
+                for key,value in old.text_objects.items():
+                    if key==f"shape-{sid}" or key.startswith(f"table:{sid}/"):
+                        expected.subtract(compact_text(s) for s in value.splitlines() if s.strip())
+        actual = content(new)
+        if expected-actual or (not page.get("charts") and not page.get("tables") and actual!=expected):
+            raise ValueError(f"page {i+1}: unexplained copy change: {list(expected-actual)[:3]}")
         with Image.open(renders[0][i]) as a, Image.open(renders[1][i]) as b:
-            if a.size!=b.size:
+            # An opt-in EMU rounding repair can add a single raster column.
+            rounded = (plan.get("normalize_wide") and a.height == b.height
+                       and b.width == a.width+1)
+            if a.size!=b.size and not rounded:
                 raise ValueError("render dimensions differ")
-            img=Image.new("RGB",(a.width*2,a.height),"white")
+            img=Image.new("RGB",(a.width+b.width,a.height),"white")
             img.paste(a,(0,0))
             img.paste(b,(a.width,0))
         if sheet is None:
@@ -88,6 +105,7 @@ def review(record, dest, inspected=False):
     path=dest/"revision-checkpoints.json"
     with path.open("x",encoding="utf-8") as f:
         json.dump(dict(schema_version=1,original=binding(before),revised=binding(after),checkpoints=audit,
+                       normalize_wide=plan.get("normalize_wide") is True,
                        unchanged_checks=unchanged,contact_sheet=binding(contact),semantic_record=binding(record)),
                   f,ensure_ascii=False,indent=2)
     return path

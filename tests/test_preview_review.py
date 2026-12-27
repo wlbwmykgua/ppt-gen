@@ -49,6 +49,16 @@ class PreviewReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview_review.repair_prompts(self.plan, self.candidate, context="课堂", style="期刊")
 
+    def test_layout_repair_does_not_lock_the_bad_layout(self):
+        for issues in (["data"], ["copy", "type"], ["art"], ["layout"], ["copy", "style"]):
+            self.tiles[2]["issues"] = issues
+            one, = preview_review.repair_prompts(self.plan, self.candidate, context="课堂", style="印刷期刊")
+            line, copy = one["prompt"].split("\n", 1)
+            redraw = bool({"layout", "art", "style"}.intersection(issues))
+            self.assertEqual("重新构图" in line, redraw)
+            self.assertEqual("保留其余构图" in line, not redraw)
+            self.assertEqual(copy, slide_prompts.screen_copy(self.deck["slides"][3]))
+
     def test_same_silhouette_despite_different_page_roles(self):
         for t in self.tiles[:5]:
             t["family"] = "side-art"
@@ -70,6 +80,32 @@ class PreviewReviewTests(unittest.TestCase):
         self.assertEqual(self.targets(), [])
         self.tiles[1]["family"] = "columns"
         self.assertEqual(len(self.targets()), 1)
+
+    def test_english_captions_preserve_authored_labels_and_archives(self):
+        from validate_delivery import check_preview_prompt
+        self.deck["options"] = {"language": "en"}
+        for row in self.deck["slides"]:
+            row.update(title="Cost and gain", body_copy=["Gain 0.6"], footer="Simulation")
+        self.deck["slides"][0].update(visual_type="cover")
+        self.deck["slides"][1].update(preview_label="A tight budget")
+        self.deck["slides"][-1].update(appendix=True, visual_type="table")
+        plan = self.compile()
+        board, = slide_prompts.compile_prompts(plan, preview=True)
+        head, *lines = board["prompt"].splitlines()
+        self.assertEqual(lines[0], "01 Opening｜Cost and gain; Gain 0.6; Simulation")
+        self.assertTrue(lines[1].startswith("02 A tight budget｜"))
+        self.assertTrue(lines[2].startswith("04 Detail｜"))
+        self.assertTrue(lines[-1].startswith("07 Appendix｜"))
+        self.assertNotIn("task4", board["prompt"])
+        archived = slide_prompts.board_lines(self.deck, plan["preview"], hybrid=True, localized=False)
+        self.assertTrue(archived[0].startswith("01 封面｜"))
+        path = self.outline.with_suffix(".txt")
+        for copy in (board["prompt"], "\n".join([head, *archived])):
+            path.write_text(copy)
+            check_preview_prompt(plan, path)
+            path.write_text(copy.replace("0.6", "0.7", 1))
+            with self.assertRaisesRegex(ValueError, "approved outline"):
+                check_preview_prompt(plan, path)
 
     def test_hash_and_completeness(self):
         self.tiles.reverse()
@@ -101,11 +137,30 @@ class PreviewReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             retry()
 
-    def test_current_board_uses_page_number_and_only_reviewed_cue(self):
+    def test_current_board_separates_art_notes_and_keeps_prior_reader(self):
         board, = slide_prompts.compile_prompts(self.plan, preview=True)
+        from validate_delivery import check_preview_prompt
+        spec = self.plan["preview"]
+        archived = {k:v for k,v in self.plan.items() if k != "design_mode"}
+        legacy_board, = slide_prompts.compile_prompts(archived, preview=True)
+        old = legacy_board["prompt"].replace(slide_prompts.board_instructions(spec, hybrid=True),
+                                      slide_prompts.board_instructions(spec, hybrid=True, compact_v5=True))
+        self.assertNotEqual(old, legacy_board["prompt"])
+        path = self.outline.with_suffix(".txt")
+        path.write_text(board["prompt"])
+        check_preview_prompt(self.plan, path)
+        path.write_text(old)
+        check_preview_prompt(archived, path)
+        with self.assertRaisesRegex(ValueError, "planned grid"):
+            check_preview_prompt(self.plan, path)
+        path.write_text(old.replace("数据 4.50", "数据 8.50"))
+        with self.assertRaisesRegex(ValueError, "approved outline"):
+            check_preview_prompt(archived, path)
         line = board["prompt"].splitlines()[3]
         self.assertTrue(line.startswith("04 "))
-        self.assertIn(self.deck["slides"][3]["preview_cue"], line)
+        cue = self.deck["slides"][3]["preview_cue"]
+        self.assertNotIn(cue, board["prompt"])
+        self.assertIn(cue,slide_prompts.board_lines(self.deck,self.plan["preview"],hybrid=True,prior=True)[2])
         self.assertNotIn("内部构图", board["prompt"])
         self.assertNotIn("数据 3.50", board["prompt"])
         self.deck["fixed_design"] = True

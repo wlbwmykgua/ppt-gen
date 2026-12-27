@@ -42,13 +42,17 @@ Read [workflow-options.md](workflow-options.md) and [design-directions.md](desig
 
 新设计多页板默认先整板，后逐格审查。不要预先拆成十二次生图。单页、固定模板、忠实转换和旧版存档沿用原约定。只看提示词则在生图前停。
 
-**规划**：从整套大纲找出开场、最难解释的关系和收束，确定一条视觉线索，统一配色、字阶、材质，按页变换阅读结构。比较看双方，推导看目标和限制，查数看表，讲原因才用分支。比如同一分流关系在旅行插画中可用道岔，在植物版画中用分枝，在黏土风格中用分拣带；图形只示意类别时不能暗示精确比例。无需每页画主题物，能拿走而不影响理解的插画优先删。按需在 ledger 每页写 `preview_cue`（已审核可公开、最多 48 字的关系短语，如“每个任务独立对读成本、得分和增益”）。各方向共享关系，不共享道具和坐标。脚本仅将它放入整板提示的〔〕，不转发内部构图笔记。用原稿页码，不把预览格序当页码。
+**规划**：读完全稿，找出开场、最难解释的关系和收束。用一句 `--style` 讲清材质、字形和一条能变化的视觉线索，如「雕版套色，清秀宋体；从入库到出库追踪一批货，核算处回到清爽的台账」。只保留适合这份稿子的变化，不硬套首尾场景。对读看双方，推导看目标与限制，查数看表，解释结构才用分支；示意图不暗示比例。别把风格包装成刊名。总览用原页码、短页型与完整文案，不塞 `preview_cue` 或位置清单。
 
 **看真图**：保留首次原图。先实测画框、等比补边，整理成规范候选及独立 PNG。若原始画框整体不合格，先修正组板，不能把错误坐标交给换格工具。遮住外部标题，缩小看整套轮廓，再放大逐页核对：
 
+仅当整板或单格比例漂移：为未处理的候选登记 `image`、`sha256`、`prompt_file`、`prompt_sha256`、`parameters`（公开名称、字体及色值用 `name/type/palette`）和原图实测的 `original_boxes`（排除外框与外部说明）。运行 `python scripts/preview_review.py options.json A --normalize --out-dir proof`，从新目录下的 `style-options.json` 继续。保留每格完整像素和原图引用，只得到待审稿。边界不清先核实，不能拉伸凑比例。再看补边：纸面自然延伸可留，明显宽条、照片断边或压窄内容按 `layout` 退回。
+
 - 观察实际主构图，不能抄大纲角色。同侧栏换素材或镜像都算 `side-art`。六格至少四种构图、侧栏最多两格，相邻格避免同构。短稿不凑四种。统一的页眉不是重复构图。确需固定格式或连续同尺度对读可注明理由。
 - 对比内页与封面字阶；检查大标题、超大数字、装饰或过重网格是否挤压证据，先减装饰。核查漏字、重复标签、单位、图注、表头、公式下标和图形比例。首尾要呼应，不能每页贴同一张图。
-- 在候选写入[逐格复核记录](data-contracts.md#preview-review)。由看过图的执行者判断，脚本只查记录和画幅，不自动识别美感。不要把失败图作为合格选项先交给用户。
+- 算式和表格在原图与选样缩略图上都要读清正负号、运算符、小数点和零值。拿不准就离线局部复读；识别冲突或漏字时核对原图，不将空白推成 0。仍不清楚只退回该页。
+- 在大纲和成图各核对一次关系：求和用加号或合计行，不标成流程；未配对人群并列，不画漏斗；箭头须有流向依据。能数清的物件和人群也可能暗示数量，单位或数量不符按 `data` 修。留白不画成待填空框，道具不添文案。
+- 看过图后写入[逐格复核记录](data-contracts.md#preview-review)。脚本只查记录和画幅，不能替代看图；不交付失败选项。
 
 **仅重绘有问题的格子**：交互、自动模式都先运行下方检查。返回空列表则不重画。否则只处理返回的实际页面 ID，缺陷页优先，其余由脚本找出能打破重复的最少附加页。先看返回的页，必要时补短 `fix` 后再导出。以下示例假设只退回 `example`；多个 ID 逐项追加 `--replace`。
 
@@ -59,7 +63,11 @@ python scripts/preview_review.py options.json B --style "精装期刊，森林�
 python scripts/preview_review.py options.json B --replace example=/abs/new.png --out-dir round2
 ```
 
-脚本离线执行，不能绕过数据权限。少量错字、数值等优先用原格局部修改；构图错误不要用错图锁定版式。保留其他格和框外内容。重组后读取 `round2/style-options.json`，再次看完整画面、逐格更新复核、参数和评分，通过后才置 `hard_gate: passed`。按新版路径登记，重跑整板 QA，再按模式选样。后续同页复绘用最终选中的修复稿，不用首轮错图。每格至多两次修复；仍失败则换方法或说明阻碍，禁止无限重试。
+脚本离线执行，不能绕过数据权限。少量错字、数值等优先用原格局部修改；构图错误不要用错图锁定版式。局部修复保留其他格和框外内容。全部退回且有高清新稿才重新排外框。重组后读取 `round2/style-options.json`，再次看完整画面、逐格更新复核、参数和评分，通过后才置 `hard_gate: passed`。按新版路径登记，重跑整板 QA，再按模式选样。后续同页复绘用最终选中的修复稿，不用首轮错图。每格至多两次修复；仍失败则换方法或说明阻碍，禁止无限重试。
+
+局部替换后保留 `rebuild_history` 和最新高清来源。新版组板按页回取实测原图或最新替换文件，等比缩回该格核对像素；整板只作配套风格参考。不要把低清校对格当新原稿。两次失败后，若授权允许，可只将精确对照、算式或图表换为经核读的原生对象，沿用同风格无字画面，注明混合来源；纯生图要求不可擅改。
+
+换构图时先换参照：优先找相同阅读任务、无错误的内页。没有对应表格的页面，不拿密集表格页做唯一风格图。检查新增列、重复数字和图形暗示的比例；例如实际下单人数不等于试卖的样本量，杯数不能落在分钟列。只讲清必要关系，不将检查清单写入提示词。
 
 ## Score candidates in continuous mode
 
@@ -89,7 +97,15 @@ The composer owns the 1920×1080 canvas and integer 16:9 thumbnails, centers sho
 
 ## 一页一个表达目标
 
-对[详解型内页](workflow-options.md#课堂内页的信息密度)，总览、无参考单页和参考图新页由脚本自动加入简短字阶提示；风格短语里不用重复写字号，避免“清爽大字、巨型数字”等冲突词。用适中的单行标题、可投影的正文和小幅辅助图，把主要面积留给例证、推理与对照。留白和视觉风格仍按用户要求。选样先看最密的一页，确认数据、推导和限定语可读，必要时先修样页。同页复绘以选中的原图为准，不在放大时擅改字阶。
+**学术比稿先换读法。** 在相同的文案上，一套便于逐项查证，另一套便于沿过程讲解。按[阅读任务](design-directions.md#研究与教学)把区别浓缩进各自的 `--style`，一套只用一句，不把四种手法都塞进提示词。只用同一组证据一次，别在表格下再抄成流程图。比如两次覆盖率相同，标出的是引用页究竟解释了概念、还是仅给了标签；不能用对错图标暗示第二组答错。缩小后仍应能把两组条件分别读到各自的出处。
+
+用已有的 `layout.id` 表明阅读任务，不另问用户。开放比稿的同口径比较用 `comparison`；明确需要原表或可编辑表格时用 `table`，保留行列，不转为示意图。新页可按内容选 `annotated-example`（批注跟算）、`source-pair`（两份材料对读）、`evidence-trace`（两条有依据的查证路径）。必须逐项核实对应，不能拿复杂表、跨行单位或未配对人群硬串连。图表、公式、过渡页按自身需要处理。复绘沿用已选页的实际分组，不把选样前的排版想法强加回去。
+
+锁稿前区分**表格与图解**：查数表用 `table_text`，需要可编辑的对读或溯源图则将各项原文逐条写入 `body_copy` 或 `labels`，用 [modules 与 links](semantic-objects.md) 记录分组和对应关系，避免把竖线分隔的整行当成一个文本框。选样时如必须保留原表，检查成图的行列，不合格只修该格。重建以选中图的真实对象为准，核对每条线的端点和标签；不强制把图解改回表格，不削弱原稿校验。
+
+学术详解内页先挑最难页和疑似太空的页等大检查：标题约页高 5%、正文约 3% 是提示而非字号换算。优先对齐条件、证据和解释，不用留白反推字号。照选定图重绘前，若样图本身是大字提纲，应先在选样阶段修好；已指定原样还原则保留。
+
+对[详解型内页](workflow-options.md#课堂内页的信息密度)，总览、无参考单页和参考图新页由脚本自动加入简短字阶提示；风格短语里不用重复写字号，避免“清爽大字、巨型数字”等冲突词。标题紧凑，正文可投影。辅助图宜小；若图本身就在解释证据，可以做大，给推导和对照留足空间。留白和视觉风格仍按用户要求。选样先看最密的一页，确认数据、推导和限定语可读，必要时先修样页。同页复绘以选中的原图为准，不在放大时擅改字阶。
 
 读完整稿后对照相邻页面：这页要观众**看见哪一种关系**？需要变化的是视角、证据或阅读方式，不是随意换颜色。若单靠原图和文案已说清，就不加指令；尤其同页复绘不要重新设计。否则给 ledger 该页一个可公开的 `visual_cue`，一句短语（最多 48 字），只描述需要看懂的事，不让它上屏。它进入单页提示词，不改总览、原文或讲稿。例如：
 
@@ -157,13 +173,14 @@ For “只要逐页提示词”, use the existing `outline` phase and deliverabl
 
 Treat generated output as visual production, never as factual authority:
 
-1. Fully decode the file and normalize to exact 16:9 with non-distorting crop/pad.
+1. Fully decode the file and normalize to exact 16:9 without stretching or clipping content. Check `9 × width == 16 × height`, not a rounded aspect ratio. Keep the original.
 2. Reconcile titles, names, dates, numbers, units, charts, and footers with `slide-copy-ledger.json` in both directions. Inspect illustrations for unapproved badges, age, pricing, speech bubbles, UI values or claims. Reject or correct invented extras even when every required line is present. A later explicit request to convert a particular mock-up faithfully may preserve its visible text as user-supplied illustration content; it does not become evidence for the report.
-3. Compare to the selected artwork at equal size: main focus, grouping, breathing room, signature marks, contrast and relative emphasis. Then zoom in: check decimals, signs, formulas, row/column associations, charts against actual values and units, arrows and scope notes. Check bars against a common baseline and scale, not just rank or labels. OCR is an aid, never proof of visual accuracy.
+3. Compare to the selected artwork at equal size: focus, grouping, space and emphasis. Inspect incidental lettering (signs, covers, labels), decimals, signs, formulas, row/column links, units, arrows, bar scale and scope. For data pages describe the evidence, not a prop that may turn into a caption. If the key row is lost, mark that row alone; keep style and correct copy intact. OCR flags are not visual proof.
    - If the whole layout drifted, first fix the source/role, not the word count. If just one value, glyph, or bar is wrong, edit that element on the best render and keep everything else unchanged. Recheck **all** text and geometry after each edit, not just the requested change.
    - Limit to two targeted retries per page before changing method. If a precise data graphic still fails, preserve the approved design and rebuild only the data graphic from verified inputs with a suitable chart tool when permitted, or report the blocker. Do not silently omit the figure, reflow the whole slide, or accept misleading geometry. Keep failed trials out of final manifests.
-4. Add the accepted path/hash/dimensions/critical fields to `slide-manifest.json`.
-5. Inspect a natural-order contact sheet for rhythm and every page at readable size.
+4. 详解学术内页可先运行 `python scripts/academic_review.py LEDGER ID IMAGE`。最终验收复用同一离线 OCR：连续多行过大、标题压正文或重复长句退回本页。只有两行、但两行都是宽而超大的文字说明也要修；孤立数据和短标签不按大段正文处理。少于三行时仍要目检，不强行填字。误判仅可在该页 `slide-manifest.json` 填 `type_review:{sha256,reason}`，绑定当前原图并具体说明目检依据；重生后失效，不能豁免内容、公式或数据校验。
+5. Add the accepted path/hash/dimensions/critical fields to `slide-manifest.json`.
+6. Inspect a natural-order contact sheet for rhythm and every page at readable size.
 
 AI typography may later be rebuilt as native editable objects, but the requested image deck must itself remain correct and readable.
 

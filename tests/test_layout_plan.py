@@ -50,6 +50,37 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(adapter.inspect_file(path)["kind"],"json-outline")
         self.assertEqual(adapter.inspect_file(self.save("not-deck.json",{"slides":[{}]}))["kind"],"unknown")
 
+    def test_outline_with_reference_keeps_copy_not_external_approvals(self):
+        rows = ["Task | Gain", "Summary | 0.1", "Debugging | 0.6"]
+        for slide in self.deck["slides"]:
+            slide.update(body_copy=["One upgrade."], table_text=rows, footer="Demo",
+                         claim_ids=["old"], image_prompt="private", status="approved")
+        self.deck["options"] = {"language":"en"}
+        path = self.save("case.json",self.deck)
+        record = dict(adapter.inspect_input("outline",str(path)), _input_index=0)
+        logo = dict(kind="image",semantic_role="template",exists=True,role="brand",_input_index=1,
+                    _images=[{"path":"logo","width":64,"height":64}])
+        data = adapter.seed_slides([logo,record])
+        self.assertEqual([p["id"] for p in data], ["s1","s2","s3","s4"])
+        self.assertEqual([prompts.screen_copy(p) for p in data],
+                         [prompts.screen_copy(p) for p in self.deck["slides"]])
+        self.assertEqual(data[0]["claim_ids"], [])
+        self.assertNotIn("image_prompt", data[0])
+        self.assertNotIn("_outline", adapter.public_record(record))
+        self.assertEqual(adapter.recommend_route([record],"editable-deck")["entry_phase"],"style-options")
+        plan = lp.from_file(path,sample_id="s1")
+        for preview in (True,False):
+            self.assertIn("英文",prompts.compile_prompts(plan,preview=preview)[0]["prompt"].splitlines()[0])
+        self.deck["slides"][0]["id"] = "s2"
+        self.assertEqual(adapter.inspect_file(self.save("bad.json",self.deck))["kind"], "corrupt")
+
+    def test_preview_conflict_and_accidental_rubric_substring(self):
+        for task in (dict(request_previews=False,stop_after="style-options"),
+                     dict(request_previews=False,preview_count=2),
+                     dict(rubric=["样本"],slides=[dict(id="a",rubric_ids="样本量")])):
+            with self.assertRaises(ValueError):
+                bm.plan(task)
+
     def test_teaching_defaults_propagate_to_boards_pages_and_handouts(self):
         for s in self.deck["slides"]:
             s.update(body_copy=["计算中间量"], footer="模拟数据")
@@ -315,6 +346,18 @@ class LayoutTests(unittest.TestCase):
                                        tiles=[dict(id=t["id"], family=f, issues=[]) for t, f in zip(
                                            tiles, ("scene","focus","columns","table","chart","flow"))])))
         self.assertEqual(check(),[])
+        # Two different frames or file encodings do not make different designs.
+        original = candidates[1]
+        alternate = self.root/"same-content.png"
+        with Image.open(candidates[0]["image"]) as board:
+            board.putpixel((0,0),(2,3,4))
+            board.save(alternate)
+        sha = reuse.sha256(alternate)
+        candidates[1] = dict(original,image=str(alternate),sha256=sha,
+                             preview_tiles=candidates[0]["preview_tiles"],
+                             preview_review=dict(original["preview_review"],board_sha256=sha))
+        self.assertIn("repeats the same set", str(check()))
+        candidates[1] = original
         candidate = candidates[0]
         tiles = candidate.pop("preview_tiles")
         self.assertTrue(check())  # a single preview cannot pass as a whole board
@@ -468,6 +511,17 @@ class LayoutTests(unittest.TestCase):
         args.slide=specs[:-1]
         with self.assertRaisesRegex(ValueError,"specimens"):
             composer.run(args)
+
+    def test_choice_move_is_not_a_palette_change(self):
+        def design(version,tone):
+            data=json.loads(self.visual().read_bytes())
+            options=self.save(version+".json",dict(layout_plan=data["layout_plan"],selected_id="B",
+                                                    candidates=[dict(id="B",color=tone)]))
+            return self.save("v-"+version+".json",dict(data,selected_id="B",
+                    source_style_options=str(options),source_style_options_sha256=reuse.sha256(options)))
+        key=reuse.design_token(design("before","pine"),self.deck)
+        self.assertEqual(key,reuse.design_token(design("after","pine"),self.deck))
+        self.assertNotEqual(key,reuse.design_token(design("new","coral"),self.deck))
 
     def test_rebinding_preserves_other_slides(self):
         visual=self.visual()

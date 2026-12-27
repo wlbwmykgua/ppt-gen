@@ -169,6 +169,36 @@ class StateTests(LocalCase):
         with self.assertRaises(ValueError):
             bm.plan(dict(request,run_mode="continuous",pause_after=["outline"]))
 
+    def test_no_extra_stages_after_requested_file(self):
+        self.state_command("init",self.root,"--start-at","outline","--deliverable","image-pptx",
+                           "--deliverable","speaker-notes-docx")
+        self.assertEqual(self.current()["targets"],["outline","style-options","image-deck","speaker-notes","qa-package"])
+        self.state_command("retarget",self.root,"--start-at","speaker-notes","--deliverable","ppt-notes")
+        self.assertEqual(self.current()["targets"],["speaker-notes","qa-package"])
+        for entry in ("speaker-notes","deck-revision","editable-deck","qa-package"):
+            self.assertEqual(bm.plan({"start_at":entry})["previews"],0)
+        self.assertEqual(bm.plan({"deliverables":["style-options"]})["style_decision"],"preview-only")
+        self.assertEqual(bm.plan({"deliverables":["report-docx"]})["previews"],0)
+        with self.assertRaises(ValueError):
+            bm.plan({"request_previews":False,"deliverables":["style-options"]})
+
+    def test_planned_overrides_survive_state_creation(self):
+        for i, (options,expected) in enumerate((
+            (dict(options={"quality":"quick"},preview_count=3),3),
+            (dict(request_previews=False),0), (dict(fixed_design=True),0),
+        )):
+            plan=bm.plan(dict(start_at="outline",deliverables=["editable-pptx"],**options))
+            target_args=[a for step in plan["targets"] for a in ("--target",step)]
+            folder=self.root/str(i)
+            self.state_command("init",folder,"--start-at","outline","--quality",plan["quality"],
+                               "--deliverable","editable-pptx",*target_args)
+            state=json.loads((folder/ps.MANIFEST_NAME).read_text())
+            self.assertEqual(plan["previews"],expected)
+            self.assertEqual("style-options" in state["targets"],bool(expected))
+            self.assertNotIn("deck-revision",state["targets"])
+        with self.assertRaises(ValueError):
+            bm.plan(dict(deliverables=["report-docx"],request_previews=True))
+
     def test_checkpoint_is_not_an_endpoint(self):
         self.state_command("init",self.root,"--start-at","outline","--stop-after","editable-deck",
                            "--pause-after","outline","--pause-after","style-options","--deliverable","editable-pptx")
@@ -419,7 +449,9 @@ class ReuseTests(LocalCase):
 
     def test_notes_only_change_and_insert(self):
         ledger, visual, index = self.fixture()
-        ledger["slides"][0]["speaker_takeaway"]="rehearse"
+        ledger["slides"][0].update(speaker_takeaway="rehearse",story={"role":"case"},
+                                   point_ids=["case"],defense=["scope"])
+        self.assertTrue(reuse.plan(ledger,visual,index)["pages"][0]["recheck_notes"])
         ledger["slides"].insert(0,dict(id="new",page=1))
         for i,s in enumerate(ledger["slides"],1):
             s["page"]=i

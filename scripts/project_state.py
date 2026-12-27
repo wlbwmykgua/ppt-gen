@@ -14,39 +14,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
-from artifact_contracts import CLI_DELIVERABLE_ROLES, needs_baseline
+from artifact_contracts import CLI_DELIVERABLE_ROLES, DELIVERABLE_STAGE, STAGES, needs_baseline
 from brief_modes import DEFAULT_QUALITY, OPTIONS, OUTLINE_MODES, filter_targets
 from speech_timing import number as timing_number
 from file_lock import exclusive_lock
 
 
 SCHEMA_VERSION = 2
-STAGES = [
-    "brief",
-    "report",
-    "outline",
-    "style-options",
-    "template",
-    "image-deck",
-    "editable-deck",
-    "deck-revision",
-    "speaker-notes",
-    "qa-package",
-]
-DELIVERABLE_STAGE = {
-    "report-docx": "report",
-    "outline": "outline",
-    "style-options": "style-options",
-    "template-overview": "template",
-    "slide-images": "image-deck",
-    "image-pptx": "image-deck",
-    "editable-pptx": "editable-deck",
-    "revised-pptx": "deck-revision",
-    "speaker-notes-docx": "speaker-notes",
-    "ppt-notes": "speaker-notes",
-    "classroom-pack": "qa-package",
-    "qa-report": "qa-package",
-}
 DELIVERABLE_ROLES = list(DELIVERABLE_STAGE)
 REQUIRED_QA_ARTIFACT_ROLES = {
     "classroom-pack": {"classroom-pack", "classroom-source"},
@@ -1567,7 +1541,10 @@ def cmd_record(args: argparse.Namespace) -> None:
         policies["ask_for_ocr_token"] = False
         old_style = selected_style(data)
         timing_changed = any(k in preferences and preferences[k] != data["preferences"].get(k)
-                             for k in ("requested_duration_seconds","duration_mode","reserve_seconds","demo_seconds","speakers"))
+                             for k in ("requested_duration_seconds","duration_mode","reserve_seconds","demo_seconds","demo_page","speakers"))
+        if "demo_page" in preferences and preferences["demo_page"] is not None:
+            if type(preferences["demo_page"])!=int or preferences["demo_page"] < 1:
+                raise SystemExit("demo_page must be a one-based page number")
         if preferences.get("duration_mode","approximate") not in ("approximate","strict"):
             raise SystemExit("duration_mode must be approximate or strict")
         if "requested_duration_seconds" in preferences:

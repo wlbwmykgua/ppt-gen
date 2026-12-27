@@ -88,6 +88,27 @@ class RevisionMapTests(LocalCase):
         self.images[1].pop()
         self.audit("render page counts")
 
+    def test_unchanged_screen_can_have_an_exact_notes_revision(self):
+        self.fixture("AB", "AB", [("A", "A"), ("B", "B")])
+        self.check(1, "unchanged")
+        change = self.check(2, "unchanged", notes_changed=True, expected_notes="两次都有引用。")
+        self.notes = [["", "显而易见。"], ["", "两次都有引用。"]]
+        for key in ("original_ids", "slide_map", "allow_structure_change", "change_reason",
+                    "allow_slide_count_change"):
+            self.data.pop(key)
+        self.data["schema_version"] = 1
+        self.assertEqual(self.audit()["metrics"]["revision_notes_only_pages"], [2])
+        with patch.dict(change, expected_notes="两次都答对了。"):
+            self.audit("do not match expected_notes")
+        with patch.dict(change, evidence=[op.binding(self.images[1][0])]):
+            self.audit("must match the independent revised render exactly")
+        with patch.object(self.after.slides[1], "visible_text", "挪动了正文"):
+            self.audit("unrequested page 2 native visible text changed")
+        self.notes[0][1] = self.notes[1][1]
+        self.audit("speaker notes did not change")
+        change.pop("notes_changed")
+        self.audit("nonempty pages array")
+
     def test_reordered_notes_and_per_page_evidence(self):
         self.fixture("AB", "BA", [("B","B"), ("A","A")])
         self.notes = [["intro", "end"], ["end", "intro"]]

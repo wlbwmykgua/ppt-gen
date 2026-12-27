@@ -32,4 +32,4 @@ python scripts/classroom_pack.py verify "/绝对路径/定稿.pptx" "/绝对路�
 
 1. 按通常流程准备来源与事实记录。交付目标为 `qa-package`，声明 `--deliverable classroom-pack`。现成或手改稿用 `project_state.py add-input PROJECT classroom-source=/绝对路径/定稿.pptx --stage qa-package`；本项目生成的定稿可直接使用当前已注册的最终 PPTX。旧输入有变化时先核实并 adopt，勿用过时稿。
 2. `project_state.py set-stage PROJECT qa-package --status running --deliverable classroom-pack=/绝对路径/课堂包-v1`，运行 state verify。正式 `validate_delivery.py` 除项目状态、来源、事实和原有交付物证据，传 `--classroom-source 定稿.pptx --classroom-pack 课堂包-v1`，有额外字体时重复 `--classroom-font`。QA 报告另存到包外，再按常规完成阶段。
-3. 核查每页静态画面、数字和行距，比较可编辑版。脚本重新解析字体及其原始字节、检查 PDF 中的字体、重渲染并核对页序和像素。Mac 本地字体别名替换只作用于临时渲染副本。发现字体替换或视觉漂移，核查当前渲染环境和安装状态，不放宽检查。报告本机实测范围、所有警告和未验证设备；不保证教室 Windows PowerPoint/WPS 一定兼容。
+3. 逐页比较静态画面与可编辑版的数字、行距。脚本核对字体字节、PDF 字体、页序和重渲染像素。Mac 仅在 CoreText 精确匹配字体家族或已核准的 PostScript 名后才对临时副本使用本地别名，不代表字体已嵌入或可分发。字形漂移时用 `pdftohtml -xml -i -stdout 文件.pdf` 查具体文本的字体，整份字体清单不能证明每处用字。报告本机实测范围、所有警告和未验证设备；不保证教室 Windows PowerPoint/WPS 一定兼容。

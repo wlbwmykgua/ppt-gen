@@ -7,6 +7,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from story_review import review
 
 
+class RelationTests(unittest.TestCase):
+    def test_visual_relation_is_advisory_and_uses_current_preview(self):
+        page = {"id": "orders", "layout": {"id": "flow"}, "body_copy": ["对杯数求和。"]}
+        self.assertIn("第1页(orders)", review([page])["warnings"][0])
+        page["preview_role"] = "comparison"
+        self.assertFalse(review([page])["warnings"])
+        for body in ("两批人未逐一匹配", "Unpaired groups"):
+            self.assertEqual(len(review([{"visual_type": "funnel", "title": body}])["warnings"]), 1)
+        self.assertFalse(review([{"visual_type": "process", "title": "入组、回访、复购"}])["warnings"])
+
+
 class StoryReviewTests(unittest.TestCase):
     def test_specialties_compose_without_changing_scene(self):
         deck = [{"title": "质量估计公式"}, {"story": {"role": "algorithm"}}]
@@ -23,6 +34,11 @@ class StoryReviewTests(unittest.TestCase):
         self.assertIn("第1页(prune)", warning)
         self.assertIn("第2页(front)", warning)
         self.assertFalse(review([second, first])["warnings"])
+
+    def test_course_can_also_require_denominator_and_formula_checks(self):
+        deck = [{"title":"120 份问卷"}, {"body_copy":["900 ÷ 9 = 100 杯"]}]
+        self.assertEqual(review(deck,"course")["checks"],["course","formula","analysis"])
+        self.assertEqual(review([{"title":"2026-12-17"}],"course")["checks"],["course"])
 
     def test_changed_conditions_are_not_automatic_errors(self):
         deck = [{"story": {"case_id": "A", "conditions": s}} for s in ("1美元", "0.5美元")]

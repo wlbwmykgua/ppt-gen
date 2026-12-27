@@ -6,6 +6,12 @@ A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 COUNTER = re.compile(r"(?:第\s*)?\d{1,3}(?:\s*[/／]\s*\d{1,3})?\s*页?", re.I)
 
 
+def rounded_wide(width, height):
+    """Only the <0.05 pt truncation from a rounded-down 13.333 inch width."""
+    target, remainder = divmod(height * 16, 9)
+    return width > 0 and remainder == 0 and 0 <= target - width <= 635
+
+
 def lines(node):
     return [s for p in node.iter(A+"p")
             if (s := "".join(t.text or "" for t in p.iter(A+"t")).strip())]

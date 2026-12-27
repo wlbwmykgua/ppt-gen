@@ -60,20 +60,28 @@ def repair_prompts(plan, candidate, *, context, style):
     fixes = {}
     for tile in candidate["preview_review"]["tiles"]:
         if tile["id"] in targets:
-            fallback = ("只修正原稿中的错误，保留其余构图" if tile["issues"]
-                        else "改换阅读结构，不复用侧栏插画")
+            redraw = not tile["issues"] or {"layout", "art", "style"}.intersection(tile["issues"])
+            fallback = ("延续全套字阶与材质，按本页内容重新构图，不复用侧栏插画"
+                        if redraw else "只修正原稿中的错误，保留其余构图")
             fixes[tile["id"]] = dict(fix=tile.get("fix") or fallback,
                                      group_rows=tile.get("group_rows") is True)
     return slide_prompts.compile_prompts(plan, context=context, style=style, repair_tiles=fixes)
 
 
-def run(options, cid, *, output=None, replace=(), context=None, style=""):
+def run(options, cid, *, output=None, replace=(), context=None, style="", normalize=False):
     data = json.loads(options.read_bytes())
     plan = data["layout_plan"]
     layout_plan.check(plan)
     if plan["schema_version"] != 5 or data.get("selected_id") is not None:
         raise ValueError("use an unselected v5 design board")
     candidate, = [c for c in data["candidates"] if c["id"] == cid]
+    if normalize:
+        if output is None or replace or style or context:
+            raise ValueError("--normalize needs only a fresh --out-dir")
+        import preview_rebuild
+        fresh = preview_rebuild.normalize(plan, candidate, output)
+        save_options(data, candidate, fresh, output)
+        return None  # no review yet; never report an empty repair set
     image = Path(candidate["image"])
     prompt = Path(candidate["prompt_file"])
     if sha256(image) != candidate["sha256"] or sha256(prompt) != candidate["prompt_sha256"]:
@@ -96,9 +104,7 @@ def run(options, cid, *, output=None, replace=(), context=None, style=""):
         if len(paths) != len(replace) or set(paths) != set(ids):
             raise ValueError(f"replace exactly these failed preview IDs: {ids}")
         fresh = rebuild(plan, candidate, paths, output)
-        data["candidates"][data["candidates"].index(candidate)] = fresh
-        with (output / "style-options.json").open("x", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        save_options(data, candidate, fresh, output)
     else:
         if not style.strip():
             raise ValueError("pass --style with the same short art direction")
@@ -110,6 +116,12 @@ def run(options, cid, *, output=None, replace=(), context=None, style=""):
     return ids
 
 
+def save_options(data, candidate, fresh, output):
+    data["candidates"][data["candidates"].index(candidate)] = fresh
+    with (output / "style-options.json").open("x", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("options", type=Path)
@@ -118,7 +130,9 @@ if __name__ == "__main__":
     cli.add_argument("--style", default="", help="art direction for repair prompts")
     cli.add_argument("--context", help="same language and occasion as initial board")
     cli.add_argument("--replace", action="append", default=[], metavar="SLIDE_ID=PATH")
+    cli.add_argument("--normalize", action="store_true", help="pad measured original_boxes; inspect before repair")
     try:
-        print(json.dumps({"repair_ids": run(**vars(cli.parse_args()))}, ensure_ascii=False))
+        ids = run(**vars(cli.parse_args()))
+        print(json.dumps({"review": "pending"} if ids is None else {"repair_ids": ids}, ensure_ascii=False))
     except (ValueError, OSError, KeyError, TypeError) as exc:
         cli.error(str(exc))
