@@ -37,7 +37,7 @@ Choose one source policy:
 |---|---|
 | Brief topic or loose notes | `report` |
 | Substantive DOCX/PDF/Markdown report | `outline` |
-| Complete page-by-page outline | `style-options` after reading in preserve mode; `outline` if optimization or restructuring was requested |
+| Complete page-by-page outline | `style-options` after reading in preserve mode and checking visual needs; `outline` if optimization or restructuring was requested |
 | Approved style/brand/template | `template` or `image-deck` |
 | Slide images, scanned PDF, image-only PPTX | `editable-deck` |
 | Existing editable PPTX plus revision | `deck-revision` |
@@ -100,7 +100,7 @@ The preflight JSON must record app/CLI/font availability, OCR and image-backend 
 
 - Report-only: no questions about slide count, duration, or palette.
 - Existing report → PPT: read it; interview only unresolved presentation decisions (audience, emphasis, narrative, length, hard constraints, privacy). Do not reopen accepted report claims or rewrite its argument without permission.
-- Existing outline → PPT: no new report/research unless requested.
+- Existing outline → PPT: no new report or factual expansion unless requested. [Collect visual sources](real-assets.md) only within scope; honor supplied-only, confidentiality and explicit asset review stops separately from style choice.
 - Faithful image → editable PPT: skip style previews.
 - Script-only: no palette question; infer duration from deck density.
 - Supplied page count supersedes duration; supplied duration allows page count inference.

@@ -71,6 +71,8 @@ For final-delivery QA, `source-manifest.json` and `claim-ledger.json` are first-
 
 ## Slide and visual authority
 
+For approved original pictures only, see [real assets](real-assets.md) for page-level `real_assets`, local `asset_base` and `asset_boxes`, and revision `real_asset_pages`. No empty inventory or extra target is required for other decks.
+
 `slide-copy-ledger.json` is the exact text/data authority after the outline exists:
 
 New narrative/design runs also require the independent [content baseline](content-review.md), its registered input and `point_ids` on every page. Keep display copy, evidence and internal `story` metadata separate. The minimal legacy example below shows only copy fields.

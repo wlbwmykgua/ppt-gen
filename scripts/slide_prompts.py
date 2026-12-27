@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import layout_plan
+import real_assets
 from content_review import contains
 from slide_defaults import is_content, lecture_detail
 
@@ -320,6 +321,7 @@ def compile_prompts(plan, style="", sample_only=False, context=None, preview=Fal
             title = deck.get("preview_title") or deck.get("deck", {}).get("title") or deck["slides"][0]["title"]
             hybrid = plan["schema_version"] == 5
             header = (f"设计一张16:9{context.strip()}PPT模板总览图「{title}」，{direction}。"
+                      + real_assets.board_prompt(deck, spec)
                       + board_instructions(spec, hybrid=hybrid, academic=academic))
             outline = board_lines(deck, spec, hybrid=hybrid)
             return [{"id": "board", "page_ids": ids, "prompt": "\n".join([header, *outline])}]
@@ -345,7 +347,7 @@ def compile_prompts(plan, style="", sample_only=False, context=None, preview=Fal
                 copy = grouped_copy(slide, copy)
             if slide.get("table_text") and not slide.get("chart_text"):
                 cue += "保留每组数据对应关系，不增图表或派生数字。"
-        prompt = f"设计一张16:9{context.strip()}PPT{kind}，{direction}。{cue}只用以下文字：\n{copy}"
+        prompt = f"设计一张16:9{context.strip()}PPT{kind}，{direction}。{cue}{real_assets.prompt(slide)}只用以下文字：\n{copy}"
         prompts.append({"page": page["page"], "id": page["id"], "prompt": prompt})
     return prompts
 

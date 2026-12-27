@@ -14,6 +14,7 @@ Use `passed`, `passed_with_warnings`, or `failed`. A hard failure blocks every d
 - Never invent chart data. Use timeline, matrix, flow, or qualitative structure when evidence is unavailable.
 - Mark inference as analysis and unverified supplied statements as user authority.
 - Treat image-generated and OCR text/data as untrusted until ledger reconciliation.
+- For [real assets](real-assets.md), verify local placement against the original and the clean base, then require independent matching pictures on the right editable pages. Inspect crops, context, attribution and projection readability. A correct file hash alone does not prove the pictured event or permission to reuse it.
 - Page count, order, titles, names, dates, values, units, and `critical_fields`: 100% agreement.
 
 ## Final-delivery hard-gate bundles

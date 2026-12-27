@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from slide_defaults import is_content
+import real_assets
 
 
 REDRAW = "以图1为原稿，高清复绘成一张16:9 PPT。保留构图、笔触和重点层级，文字与数字严格以本页原文为准："
@@ -21,6 +22,7 @@ def direction(slide, page, redraw, paired, plan, deck, *, policy=4):
     cue = visual_cue(slide, preserve_groups=redraw and plan["schema_version"] == 5,
                      academic=policy >= 4 and plan.get("design_mode") == "academic",
                      redraw=redraw)
+    cue += real_assets.prompt(slide)
     if redraw:
         header = PAIRED if paired else REDRAW
         if cue:
@@ -135,7 +137,16 @@ def select(plan, options_path):
     if spec["format"] == "board":
         from validate_delivery import check_preview_board
         check_preview_board(plan, choice, Path(choice["image"]), Path(choice["prompt_file"]))
-    frames, source, sha = artwork(choice, spec)
+    # A composed preview is for the audience. Never send an inserted original
+    # back as a redraw, an unrelated style anchor, or a paired board.
+    slides = json.loads(checked_bytes(plan["outline"]["path"], plan["outline"]["sha256"]))["slides"]
+    base = real_assets.preview_base(slides, spec, choice, choice["image"])
+    if base:
+        clean = dict(original_source=base["path"], original_sha256=base["sha256"],
+                     original_boxes={t["id"]:t["box"] for t in choice.get("preview_tiles", [])})
+        frames, source, sha = _measured(clean, spec)
+    else:
+        frames, source, sha = artwork(choice, spec)
     binding = dict(path=str(options_path.resolve()), sha256=digest(raw), selected_id=selected,
                    original_source=source, original_sha256=sha)
     return frames, binding
@@ -261,6 +272,21 @@ def seed_request(plan_path, sid, seed, data_handling):
     deck = json.loads(checked_bytes(plan["outline"]["path"], plan["outline"]["sha256"]))
     if deck.get("data_handling", "standard") != "standard":
         raise ValueError("this outline disallows remote references")
+    originals = {a["sha256"] for s in deck["slides"] for a in s.get("real_assets", [])}
+    if originals:
+        # A composite has a different digest from every original it contains.
+        # Only resolve the pre-insertion artwork from a verified local placement.
+        if seed.name != "placement.json":
+            raise ValueError("use the clean style seed via the placed slide's placement.json")
+        record = json.loads(seed.read_bytes())
+        if (not isinstance(record, dict) or "preview_tiles" in record
+                or not any(s["id"] == record.get("id") and s.get("real_assets") for s in deck["slides"])):
+            raise ValueError("expected a single placed slide with originals")
+        checked_bytes(record["path"], record["sha256"])
+        base = real_assets.verify_pixels(deck["slides"], record, record["path"])
+        if base["sha256"] in originals:
+            raise ValueError("clean style seed must not be an original")
+        seed = Path(base["path"])
     with Image.open(seed) as im:
         im.load()
     n = entry["page"] - 1

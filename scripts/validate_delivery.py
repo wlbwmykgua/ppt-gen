@@ -34,6 +34,7 @@ import content_review
 import language_review
 import academic_review
 import layout_plan
+import real_assets
 import slide_prompts
 from local_runtime import configure_cache, recognize_image, render_pages
 from speech_timing import validate_timing, parse_duration_seconds, expected_entry_duration, silent_appendix
@@ -186,6 +187,7 @@ class SlideInfo:
     semantic_fingerprint: str = ""
     text_objects: dict[str, str] = field(default_factory=dict)
     title_object_id: str = ""
+    visible_picture_parts: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1419,6 +1421,7 @@ def analyze_slide_objects(
     width: int,
     height: int,
     full_slide_threshold: float,
+    visible_pictures: list[str],
 ) -> tuple[int, int, int, list[str], dict[str, tuple[str, int]], list[str]]:
     relationships = package.rels.get(slide_part, {})
     parents = {child: parent for parent in root.iter() for child in parent}
@@ -1485,6 +1488,9 @@ def analyze_slide_objects(
         part = picture_part(picture, relationships)
         coverage = bbox_coverage(boxes.get(picture,shape_bbox(picture)), width, height)
         if part:
+            if (coverage >= 1e-4 and picture in boxes and
+                    not any(node.get("amt") == "0" for node in picture.iter(A+"alphaModFix"))):
+                visible_pictures.append(part)
             if part not in fingerprints:
                 fingerprint = embedded_fingerprint(package, part)
                 if fingerprint is not None:
@@ -1570,6 +1576,59 @@ def compare_slide_copy(
             add(result, "errors", f"{label} slide {slide.index} title mismatch: {slide.title!r} != {expected_title!r}")
 
 
+def check_original_pictures(info, pages, label, result):
+    """Match approved files to independent, visible pictures on their actual pages."""
+    if not info or not pages:
+        return
+    try:
+        if not isinstance(pages, list):
+            raise ValueError("expected an array of pages")
+        if all(isinstance(page, dict) and "real_assets" not in page for page in pages):
+            return
+        count = 0
+        seen = set()
+        with zipfile.ZipFile(info.path) as package:
+            for page in pages:
+                if "real_assets" not in page:
+                    continue
+                index = entry_page_number(page)
+                if not index or index < 1 or index > len(info.slides) or index in seen:
+                    raise ValueError("invalid or duplicate original picture page")
+                seen.add(index)
+                parts = info.slides[index-1].visible_picture_parts
+                found = Counter(hashlib.sha256(package.read(part)).hexdigest() for part in parts)
+                for asset, _ in real_assets.sources(page):
+                    key = asset["sha256"]
+                    if not found[key]:
+                        raise ValueError(f"page {index}: missing independent original {asset['id']}")
+                    found[key] -= 1
+                    count += 1
+        if count:
+            result["metrics"][label+"_original_pictures"] = count
+    except (ValueError, TypeError, KeyError, OSError, AttributeError, zipfile.BadZipFile) as exc:
+        add(result, "errors", f"{label} real assets: {exc}")
+
+
+def check_derived_pictures(info, source, ledger, label, result, revision=None):
+    """Keep bindings for native derivatives; a raster-only source has no separate photos."""
+    if not info or not source:
+        return
+    if revision:
+        explicit = revision[0].get("real_asset_pages")
+        if explicit is not None:
+            check_original_pictures(info, explicit, label, result)
+    if not ledger or not any(isinstance(p, dict) and p.get("real_assets") for p in ledger):
+        return
+    if all(s.full_slide_pictures and not s.meaningful_native_objects for s in source.slides):
+        return
+    if revision and (len(source.slides) != len(info.slides)
+                     or any(old != (n,) for n, old in revision[1].items())):
+        if not revision[0].get("real_asset_pages"):
+            add(result, "errors", f"{label} requires real_asset_pages in final page order")
+    # The copy ledger, when supplied, always describes final page order.
+    check_original_pictures(info, ledger, label, result)
+
+
 def pptx_info(
     path: Path,
     result: dict[str, Any],
@@ -1628,8 +1687,9 @@ def pptx_info(
             add(result, "errors", f"{label} contains placeholder markers {hits} on slide {index}")
         text = "\n".join(paragraphs + related)
         title = slide_title(slide_root, paragraphs, height)
+        visible_pictures = []
         native_text_shapes, meaningful, picture_count, full_parts, fingerprints, visible_paragraphs = analyze_slide_objects(
-            package, slide_root, part, width, height, full_slide_threshold
+            package, slide_root, part, width, height, full_slide_threshold, visible_pictures
         )
         semantic_fingerprint = slide_semantic_fingerprint(package, slide_root, part)
         text_objects, title_object_id = slide_text_objects(slide_root, height)
@@ -1648,6 +1708,7 @@ def pptx_info(
             picture_count=picture_count,
             full_slide_pictures=full_parts,
             picture_fingerprints=fingerprints,
+            visible_picture_parts=visible_pictures,
             semantic_fingerprint=semantic_fingerprint,
             text_objects=text_objects,
             title_object_id=title_object_id,
@@ -1785,6 +1846,14 @@ def compare_image_manifest_copy(
         return
     for index, (image, manifest_entry) in enumerate(zip(images, slide_manifest), 1):
         copy_entry = slide_copy[index - 1] if slide_copy is not None else {}
+        if copy_entry.get("real_assets") or "asset_base" in manifest_entry:
+            try:
+                if (not copy_entry.get("real_assets") or manifest_entry.get("id") != copy_entry.get("id")
+                        or "preview_tiles" in manifest_entry):
+                    raise ValueError("placement needs the matching approved slide ID and originals")
+                real_assets.verify_pixels([copy_entry], manifest_entry, image.path)
+            except (ValueError, KeyError, OSError, TypeError, AttributeError) as exc:
+                add(result, "errors", f"slide image page {index} real assets: {exc}")
         manifest_title = normalize_text(manifest_entry.get("title", ""))
         expected_title = normalize_text(copy_entry.get("title", "")) if slide_copy is not None else manifest_title
         if expected_title and compact_text(expected_title) != compact_text(manifest_title):
@@ -2878,7 +2947,8 @@ def check_preview_prompt(plan, prompt_path):
         # Already saved English boards used Chinese labels and separators.
         lines = slide_prompts.board_lines(deck, spec, hybrid=True, localized=False)
     if (not actual or "PPT模板总览图" not in actual[0] or
-            not actual[0].endswith(allowed) or actual[1:] != lines):
+            not actual[0].endswith(allowed) or actual[1:] != lines or
+            real_assets.board_prompt(deck, spec) not in actual[0]):
         raise ValueError("board prompt does not match the planned grid and approved outline")
     return legacy
 
@@ -2891,6 +2961,9 @@ def check_preview_board(plan, candidate, image_path, prompt_path, *, pending=Fal
             or [t.get("id") for t in tiles] != spec["page_ids"]):
         raise ValueError("expected one preview tile per planned page, in order")
     legacy = check_preview_prompt(plan, prompt_path)
+    if not pending:
+        slides = json.loads(Path(plan["outline"]["path"]).read_bytes())["slides"]
+        real_assets.preview_base(slides, spec, candidate, image_path)
     hybrid = plan["schema_version"] == 5
     cols, rows = spec["columns"], spec["rows"]
     pixels = set()
@@ -2955,7 +3028,7 @@ def validate_style_options(
     comparison_id = data.get("comparison_content_id")
     if not isinstance(comparison_id, str) or not comparison_id.strip():
         add(result, "errors", "style-options requires comparison_content_id")
-    board_plan = None
+    board_plan = single_plan = None
     if "layout_plan" in data:
         try:
             layout_plan.check(data["layout_plan"], ledger)
@@ -2964,6 +3037,8 @@ def validate_style_options(
             if (data["layout_plan"].get("preview") or {}).get("format") == "board":
                 board_plan = data["layout_plan"]
                 result["metrics"]["style_board_pages"] = board_plan["preview"]["page_ids"]
+            elif (data["layout_plan"].get("preview") or {}).get("format") == "single":
+                single_plan = data["layout_plan"]
         except (KeyError, TypeError, ValueError, OSError) as exc:
             add(result, "errors", f"style-options layout plan: {exc}")
     candidates = data.get("candidates")
@@ -3035,6 +3110,13 @@ def validate_style_options(
                 sequences.add(sequence)
             except (KeyError, ValueError, OSError, TypeError) as exc:
                 add(result, "errors", f"style-options candidate {candidate_id} board: {exc}")
+        elif single_plan:
+            try:
+                plan = single_plan
+                pages = json.loads(Path(plan["outline"]["path"]).read_bytes())["slides"]
+                real_assets.preview_base(pages, plan["preview"], candidate, image_path)
+            except (KeyError, ValueError, OSError, TypeError) as exc:
+                add(result, "errors", f"style-options candidate {candidate_id} originals: {exc}")
         valid_ids.add(candidate_id)
     if len(set(image_hashes)) != len(image_hashes):
         add(result, "errors", "style-options candidates are not visually distinct (identical pixels)")
@@ -5244,6 +5326,7 @@ def main() -> None:
             full_slide_threshold=args.full_slide_image_threshold,
         )
         counts["editable_pptx"] = len(editable_info.slides) if editable_info is not None else None
+        check_original_pictures(editable_info, slide_copy, "editable_pptx", result)
         if not args.structural_only:
             if not args.editable_validation:
                 add(result, "errors", "--editable-pptx requires --editable-validation with per-page and final companion evidence")
@@ -5397,6 +5480,7 @@ def main() -> None:
             full_slide_threshold=args.full_slide_image_threshold,
         )
         counts["ppt_notes_pptx"] = len(ppt_notes_info.slides) if ppt_notes_info is not None else None
+        check_derived_pictures(ppt_notes_info, reference_info, slide_copy, "ppt_notes_pptx", result)
         validate_embedded_notes_pptx(
             ppt_notes_path,
             ppt_notes_info,
@@ -5439,6 +5523,8 @@ def main() -> None:
             claim_data,
             result,
         )
+        if revision:
+            check_derived_pictures(revised_info, original_info, slide_copy, "revised_pptx", result, revision)
 
     if args.speaker_notes:
         notes_info = validate_docx(args.speaker_notes.expanduser().resolve(), result, "speaker_notes")

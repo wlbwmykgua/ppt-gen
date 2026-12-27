@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from slide_defaults import design_mode, resolve
 from content_review import check_ledger
+import real_assets
 
 LEGACY = ("cover", "section", "narrative", "comparison", "data-chart", "conclusion")
 SPACE = {
@@ -72,6 +73,8 @@ def compile_pages(slides, whitespace, sample_id=None, preview_format="board", pr
         if not isinstance(sid, str) or not sid.strip() or sid in seen:
             raise ValueError(f"invalid or repeated slide id at {n}")
         seen.add(sid)
+        if "real_assets" in slide:
+            real_assets.cue(slide)  # Verify the selected local bytes before design.
         if not isinstance(layout, dict) or not all(
             isinstance(v, str) and v.strip() for v in
             (slide.get("title"), slide.get("purpose"), layout.get("id"), layout.get("focus"),

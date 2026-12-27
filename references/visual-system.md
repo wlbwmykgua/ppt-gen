@@ -2,6 +2,8 @@
 
 ## Read the whole outline before choosing a look
 
+With [real assets](real-assets.md), collect first. The approved preview includes the actual pictures. Only the verified clean base goes to image generation, including repairs and paired references. Apply spacing and layout tests to the **composed** pages.
+
 Read [workflow-options.md](workflow-options.md) and [design-directions.md](design-directions.md). For a new design this is a required reasoning step even when skipping previews. Read **all** slides, including evidence tables, user constraints, ending and appendix. Do not treat slide titles or keyword matches as an outline. If only a topic exists, complete the authorized outline first. For a style-only exploration without an outline use an explicitly labelled fragment, never promise full-deck fit. Leave faithful conversions and fixed designs untouched.
 
 1. For each page identify what the audience must understand, what proves it and how the eye should travel. Choose a structure from those needs, not a universal list. Prefer one primary visual and connected quiet space. Use native reference tables for multidimensional lookup, not an ornamental matrix.
@@ -137,6 +139,8 @@ python scripts/slide_references.py /abs/prompts/v1/index.json --id slide-06
 ```bash
 python scripts/slide_references.py /abs/layout-plan.json --id detail --seed /abs/approved-product.png --data-handling standard
 ```
+
+全稿含 `real_assets` 时，上例的 `--seed` 改传已嵌原图单页的 `/abs/placed/placement.json`；只会返回核验过的嵌图前底稿。先目检该底稿没有私密内容。尚无此记录就先按单页提示做首张素材页，不能直接传成稿、照片或截图。
 
 ## Short prompts for boards and individual slides
 
