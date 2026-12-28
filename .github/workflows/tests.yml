@@ -4,22 +4,32 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      use_intel:
+        description: Use an Intel Mac instead of Apple Silicon if the ARM64 queue is busy
+        type: boolean
+        default: false
+
+# Supersede stale pushes and PR builds without interrupting manual checks.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   regression:
+    name: regression (ubuntu-latest, ${{ matrix.python }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.13"]
-    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -28,5 +38,41 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Run regression tests (no model calls)
         run: python -B -m unittest discover -s tests -v
+      - name: Check whitespace
+        run: git diff --check
+
+  macos:
+    name: macOS (${{ inputs.use_intel && 'Intel' || 'ARM64' }}, Python 3.11 + 3.13)
+    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        id: checkout
+      # Both versions use the same Mac, but install into distinct Python environments.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Regression tests (Python 3.11)
+        timeout-minutes: 10
+        run: |
+          python -m pip install -r requirements.txt
+          python -B -m unittest discover -s tests -v
+
+      # Still collect 3.13 results after a 3.11 failure; either failure fails the job.
+      - uses: actions/setup-python@v7
+        id: setup313
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Regression tests (Python 3.13)
+        if: ${{ !cancelled() && steps.setup313.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          python -m pip install -r requirements.txt
+          python -B -m unittest discover -s tests -v
       - name: Check whitespace
         run: git diff --check
